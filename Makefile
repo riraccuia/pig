@@ -140,6 +140,7 @@ help:
 	@echo "  pig-darwin-arm64       pig, darwin/arm64"
 	@echo "  pig-windows            pig, windows/amd64 (.exe)"
 	@echo "  pig-win                Alias for pig-windows"
+	@echo "  pig-freebsd            pig, freebsd/amd64"
 	@echo "  signtool-linux         signtool, linux/amd64"
 	@echo "  signtool-linux-arm64   signtool, linux/arm64"
 	@echo "  signtool-darwin-amd64  signtool, darwin/amd64"
