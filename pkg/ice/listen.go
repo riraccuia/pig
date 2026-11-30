@@ -23,6 +23,7 @@ import (
 	"github.com/riraccuia/pig/pkg/ice/message"
 	"github.com/riraccuia/pig/pkg/ice/signaling"
 	"github.com/riraccuia/pig/pkg/stun"
+	"github.com/riraccuia/pig/pkg/transport"
 )
 
 type OfferPaths struct {
@@ -89,8 +90,10 @@ func (pc *PathFinder) processOffer(ctx context.Context, topicBase string, offer 
 		connectPaths     []*ConnectPath
 	)
 
-	answerCandidates, localInfo = pc.buildLocalCandidates(localEndpoints, listenPort, pc.protos)
-	answerCandidates = append(answerCandidates, pc.buildReflexiveCandidates(ctx, localEndpoints, localInfo, pc.protos)...)
+	protos := protosMatchingOffer(offer.Offer.Candidates, pc.protos)
+
+	answerCandidates, localInfo = pc.buildLocalCandidates(localEndpoints, listenPort, protos)
+	answerCandidates = append(answerCandidates, pc.buildReflexiveCandidates(ctx, localEndpoints, localInfo, protos)...)
 
 	pc.opts.Logger.Tracef("ICE: preparing to send ICE answer to client. SessionID: %s", offer.Offer.SessionID)
 
@@ -128,7 +131,7 @@ func (pc *PathFinder) processOffer(ctx context.Context, topicBase string, offer 
 
 	for _, candidate := range offer.Offer.Candidates {
 		targetIP := net.ParseIP(candidate.Address)
-		for _, tr := range pc.protos {
+		for _, tr := range protos {
 			if tr.Network != candidate.Protocol {
 				continue
 			}
@@ -171,4 +174,20 @@ func (pc *PathFinder) processOffer(ctx context.Context, topicBase string, offer 
 	case listenPaths <- &OfferPaths{ConnectPaths: connectPaths, ScheduledAt: time.UnixMilli(answer.Timestamp[1]).Add(offer.Offer.ConnectOffsetDuration)}:
 	default:
 	}
+}
+
+// protosMatchingOffer returns the protocols that are supported by the offer
+func protosMatchingOffer(offer []message.ICECandidate, available []transport.ICEProtocolDefinition) []transport.ICEProtocolDefinition {
+	var want uint64
+	for _, c := range offer {
+		// this will work as long as component IDs stay below 64
+		want |= 1 << uint(c.ComponentID)
+	}
+	var out []transport.ICEProtocolDefinition
+	for _, tr := range available {
+		if want&(1<<uint(tr.ComponentID)) != 0 {
+			out = append(out, tr)
+		}
+	}
+	return out
 }
