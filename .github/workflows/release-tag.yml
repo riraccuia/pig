@@ -52,6 +52,11 @@ jobs:
             goarch: arm
             goarm: "7"
             ext: ""
+          - os: freebsd-latest
+            name: freebsd-amd64
+            goos: freebsd
+            goarch: amd64
+            ext: ""
           - os: windows-latest
             name: windows-amd64
             goos: windows
