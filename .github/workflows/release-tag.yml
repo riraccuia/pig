@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
@@ -51,7 +51,8 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: ${{ env.CGO_ENABLED }}
-          RUNNER_OS: ${{ matrix.os }}
+          # Do not use RUNNER_OS — GitHub reserves it as Linux/Windows/macOS.
+          MATRIX_OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
 
@@ -61,7 +62,7 @@ jobs:
           built=0
           while IFS='|' read -r name runner goos goarch goarm ext; do
             [[ -z "${name}" || "${name}" == \#* ]] && continue
-            [[ "${runner}" == "${RUNNER_OS}" ]] || continue
+            [[ "${runner}" == "${MATRIX_OS}" ]] || continue
 
             export GOOS="${goos}" GOARCH="${goarch}"
             unset GOARM || true
@@ -75,7 +76,7 @@ jobs:
           done <<< "${TARGETS}"
 
           if [[ "${built}" -eq 0 ]]; then
-            echo "no targets configured for runner ${RUNNER_OS}" >&2
+            echo "no targets configured for runner ${MATRIX_OS}" >&2
             exit 1
           fi
           ls -la pig-*.zip signtool-*.zip
