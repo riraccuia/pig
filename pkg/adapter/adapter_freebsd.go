@@ -76,6 +76,9 @@ func (a *tunAdapter) Read(buf []byte) (int, error) {
 	a.r = a.r[:len(buf)+4]
 
 	n, err := a.fd.Read(a.r)
+	if n == 0 {
+		return 0, err
+	}
 	copy(buf, a.r[4:n])
 	return n - 4, err
 }
