@@ -74,9 +74,17 @@ func (s *stubManager) FindBestRoute(dst net.IP) (*Route, error) {
 }
 
 func newBackend() (platformBackend, error) {
-	return nil, fmt.Errorf("route management not implemented for this platform")
+	return nil, nil
 }
 
 func routeFromNeighbor(target net.IP) (*Route, error) {
 	return nil, fmt.Errorf("route management not implemented for this platform")
+}
+
+func (b *stubManager) loadRoutes() ([]*Route, error) {
+	return nil, nil
+}
+
+func (b *stubManager) startWatch(ctx context.Context, onChange func(), routeTableV4, routeTableV6 *Table) error {
+	return nil
 }
