@@ -8,6 +8,16 @@ env:
   GO_VERSION: "1.27"
   CGO_ENABLED: "0"
   LDFLAGS: "-s -w -X main.Version=${{ github.ref_name }}"
+  # name|runner|goos|goarch|goarm|ext
+  TARGETS: |
+    linux-amd64|ubuntu-latest|linux|amd64||
+    linux-arm64|ubuntu-latest|linux|arm64||
+    linux-arm6|ubuntu-latest|linux|arm|6|
+    linux-arm7|ubuntu-latest|linux|arm|7|
+    freebsd-amd64|ubuntu-latest|freebsd|amd64||
+    darwin-amd64|ubuntu-latest|darwin|amd64||
+    darwin-arm64|ubuntu-latest|darwin|arm64||
+    windows-amd64|windows-latest|windows|amd64||.exe
 
 jobs:
   #test:
@@ -24,54 +34,12 @@ jobs:
   #      run: go test ./...
 
   build:
-    name: Build (${{ matrix.name }})
+    name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            name: linux-amd64
-            goos: linux
-            goarch: amd64
-            ext: ""
-          - os: ubuntu-latest
-            name: linux-arm64
-            goos: linux
-            goarch: arm64
-            ext: ""
-          - os: ubuntu-latest
-            name: linux-arm6
-            goos: linux
-            goarch: arm
-            goarm: "6"
-            ext: ""
-          - os: ubuntu-latest
-            name: linux-arm7
-            goos: linux
-            goarch: arm
-            goarm: "7"
-            ext: ""
-          - os: ubuntu-latest
-            name: freebsd-amd64
-            goos: freebsd
-            goarch: amd64
-            ext: ""
-          - os: windows-latest
-            name: windows-amd64
-            goos: windows
-            goarch: amd64
-            ext: ".exe"
-          - os: macos-latest
-            name: darwin-amd64
-            goos: darwin
-            goarch: amd64
-            ext: ""
-          - os: macos-latest
-            name: darwin-arm64
-            goos: darwin
-            goarch: arm64
-            ext: ""
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
@@ -80,31 +48,45 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Build
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-          CGO_ENABLED: ${{ env.CGO_ENABLED }}
-        run: |
-          go build -ldflags="${{ env.LDFLAGS }}" -o "pig-${{ matrix.name }}${{ matrix.ext }}" ./cmd/pig
-          go build -ldflags="${{ env.LDFLAGS }}" -o "signtool-${{ matrix.name }}${{ matrix.ext }}" ./tools/signtool
-      - name: Zip
         shell: bash
+        env:
+          CGO_ENABLED: ${{ env.CGO_ENABLED }}
+          RUNNER_OS: ${{ matrix.os }}
         run: |
+          set -euo pipefail
+
           py=python3
           command -v python3 >/dev/null 2>&1 || py=python
-          $py -m zipfile -c "pig-${{ matrix.name }}.zip" "pig-${{ matrix.name }}${{ matrix.ext }}"
-          $py -m zipfile -c "signtool-${{ matrix.name }}.zip" "signtool-${{ matrix.name }}${{ matrix.ext }}"
-      - name: Upload Artifact - pig
+
+          built=0
+          while IFS='|' read -r name runner goos goarch goarm ext; do
+            [[ -z "${name}" || "${name}" == \#* ]] && continue
+            [[ "${runner}" == "${RUNNER_OS}" ]] || continue
+
+            export GOOS="${goos}" GOARCH="${goarch}"
+            unset GOARM || true
+            [[ -n "${goarm}" ]] && export GOARM="${goarm}"
+
+            go build -ldflags="${LDFLAGS}" -o "pig-${name}${ext}" ./cmd/pig
+            go build -ldflags="${LDFLAGS}" -o "signtool-${name}${ext}" ./tools/signtool
+            $py -m zipfile -c "pig-${name}.zip" "pig-${name}${ext}"
+            $py -m zipfile -c "signtool-${name}.zip" "signtool-${name}${ext}"
+            built=$((built + 1))
+          done <<< "${TARGETS}"
+
+          if [[ "${built}" -eq 0 ]]; then
+            echo "no targets configured for runner ${RUNNER_OS}" >&2
+            exit 1
+          fi
+          ls -la pig-*.zip signtool-*.zip
+      # archive:false only allows a single file; one named archive per runner holds all zips.
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v7
         with:
-          path: pig-${{ matrix.name }}.zip
-          archive: false
-      - name: Upload Artifact - signtool
-        uses: actions/upload-artifact@v7
-        with:
-          path: signtool-${{ matrix.name }}.zip
-          archive: false
+          name: build-${{ matrix.os }}
+          path: |
+            pig-*.zip
+            signtool-*.zip
 
   release:
     name: Create Release
@@ -119,7 +101,6 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-          skip-decompress: true
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
