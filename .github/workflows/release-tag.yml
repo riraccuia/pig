@@ -52,7 +52,7 @@ jobs:
             goarch: arm
             goarm: "7"
             ext: ""
-          - os: freebsd-latest
+          - os: ubuntu-latest
             name: freebsd-amd64
             goos: freebsd
             goarch: amd64
