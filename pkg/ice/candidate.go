@@ -121,6 +121,7 @@ func (pc *PathFinder) buildReflexiveCandidates(ctx context.Context, localEndpoin
 	var (
 		candidates  []message.ICECandidate
 		mappedAddrs = make(map[string]ipPort)
+		emitted     = make(map[string]struct{})
 	)
 
 	for _, tr := range protos {
@@ -138,20 +139,26 @@ func (pc *PathFinder) buildReflexiveCandidates(ctx context.Context, localEndpoin
 			}
 			family := getFamilyForIP(localEndpoint.IP)
 			mappingKey := fmt.Sprintf("%d:%s:%d", family, tr.Network, info.port)
-			_, ok = mappedAddrs[mappingKey]
-			if ok {
-				continue // already emitted a srflx for this mapping
+			mapped, ok := mappedAddrs[mappingKey]
+			if !ok {
+				pc.opts.Logger.Tracef("ICE: performing STUN query for %d:%s:%s:%d", family, tr.Network, localEndpoint.IP.String(), info.port)
+				result, err := pc.stunClient.QueryFromLocalAddr(ctx, AddressFrom(tr.Network, localEndpoint.IP, info.port))
+				if err != nil {
+					pc.opts.Logger.Errorf("ICE: STUN query failed: %v", err)
+					continue
+				}
+				pc.opts.Logger.Tracef("ICE: STUN query successful | %d:%s:%s:%d -> %s:%d", family, tr.Network, localEndpoint.IP.String(), info.port, result.IP.String(), result.Port)
+				mapped = ipPort{ip: result.IP, port: result.Port}
+				mappedAddrs[mappingKey] = mapped
 			}
-			pc.opts.Logger.Tracef("ICE: performing STUN query for %d:%s:%s:%d", family, tr.Network, localEndpoint.IP.String(), info.port)
-			result, err := pc.stunClient.QueryFromLocalAddr(ctx, AddressFrom(tr.Network, localEndpoint.IP, info.port))
-			if err != nil {
-				pc.opts.Logger.Errorf("ICE: STUN query failed: %v", err)
+			// One srflx per component for this mapping (ws and tls share the STUN result).
+			emitKey := fmt.Sprintf("%s:%d", mappingKey, tr.ComponentID)
+			if _, ok := emitted[emitKey]; ok {
 				continue
 			}
-			pc.opts.Logger.Tracef("ICE: STUN query successful | %d:%s:%s:%d -> %s:%d", family, tr.Network, localEndpoint.IP.String(), info.port, result.IP.String(), result.Port)
-			mappedAddrs[mappingKey] = ipPort{ip: result.IP, port: result.Port}
+			emitted[emitKey] = struct{}{}
 			foundation := message.GenerateFoundation(message.ICECandidateTypeSrflx, tr.Network, localEndpoint.IP.String())
-			candidates = append(candidates, CandidateFrom(foundation, tr.Network, message.ICECandidateTypeSrflx, tr.ComponentID, result.IP, result.Port))
+			candidates = append(candidates, CandidateFrom(foundation, tr.Network, message.ICECandidateTypeSrflx, tr.ComponentID, mapped.ip, mapped.port))
 		}
 	}
 
