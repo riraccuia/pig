@@ -74,6 +74,9 @@ func (uta *utunAdapter) Read(buf []byte) (int, error) {
 	uta.r = uta.r[:len(buf)+4]
 
 	n, err := uta.fd.Read(uta.r)
+	if n == 0 {
+		return 0, err
+	}
 	copy(buf, uta.r[4:])
 	return n - 4, err
 }

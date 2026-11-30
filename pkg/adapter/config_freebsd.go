@@ -50,6 +50,7 @@ const (
 const (
 	ND6_IFF_AUTO_LINKLOCAL = 0x20
 	ND6_IFF_NO_DAD         = 0x100
+	ND6_IFF_IFDISABLED     = 0x8
 	ND6_INFINITE_LIFETIME  = 0xffffffff
 
 	IN6_IFF_TEMPORARY = 0x80
@@ -189,6 +190,10 @@ func configureTUN(config *AdapterConfig) (ifName string, adapter *tunAdapter, er
 		return fail("bring up", err)
 	}
 
+	if err = enableAutoLinkLocal(ifName); err != nil {
+		return fail("enable auto link local", err)
+	}
+
 	if err = unix.SetNonblock(fd, true); err != nil {
 		return fail("set non-blocking", err)
 	}
@@ -222,7 +227,7 @@ func destroyTUN(ifName string) error {
 	return nil
 }
 
-func disableAutoLinkLocal(ifName string) error {
+func enableAutoLinkLocal(ifName string) error {
 	netfd, err := unix.Socket(unix.AF_INET6, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("failed to create IPv6 control socket: %w", err)
@@ -234,8 +239,8 @@ func disableAutoLinkLocal(ifName string) error {
 	if err = unix.IoctlSetInt(netfd, sioCGIFINFO_IN6, int(uintptr(unsafe.Pointer(&ndireq)))); err != nil {
 		return fmt.Errorf("SIOCGIFINFO_IN6: %w", err)
 	}
-	ndireq.Flags &^= ND6_IFF_AUTO_LINKLOCAL
-	ndireq.Flags |= ND6_IFF_NO_DAD
+	ndireq.Flags |= ND6_IFF_AUTO_LINKLOCAL | ND6_IFF_NO_DAD
+	ndireq.Flags &^= ND6_IFF_IFDISABLED
 	if err = unix.IoctlSetInt(netfd, sioCSIFINFO_IN6, int(uintptr(unsafe.Pointer(&ndireq)))); err != nil {
 		return fmt.Errorf("SIOCSIFINFO_IN6: %w", err)
 	}
