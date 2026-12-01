@@ -96,6 +96,8 @@ AdapterTunConfig
 +----------------+-----------+----------+---------+----------------------------------------------------------+
 | Field          | Type      | Optional | Default | Description                                              |
 +----------------+-----------+----------+---------+----------------------------------------------------------+
+| adapter_name   | string?   | true     | -       | Custom adapter name. If not provided, the OS default tun |
+|                |           |          |         | naming will be used (e.g. tun0, tun1, etc.).             |
 | tunnel_address | []string? | true     | -       | CIDR format.                                             |
 | mtu            | int?      | true     | 1420    | Maximum Transmission Unit.                               |
 | multi_queue    | bool?     | true     | -       | MultiQueue enables tun multi-queue support. It is only   |

@@ -69,6 +69,11 @@ func configureTUN(config *AdapterConfig) (ifName string, adapter *tunAdapter, er
 	var ifr ifreq
 	ifr.Flags = IFF_TUN | IFF_NO_PI
 
+	if config.Name != "" {
+		aName, _ := unix.ByteSliceFromString(config.Name)
+		copy(ifr.Name[:], aName)
+	}
+
 	var numQueues int = 1
 	if config.MultiQueue {
 		ifr.Flags |= IFF_MULTI_QUEUE
