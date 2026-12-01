@@ -34,23 +34,24 @@ import (
 // Client represents a tunnel client that handles traffic between
 // a local network adapter and a remote server.
 type Client struct {
-	logger               common.Logger
-	dropLogger           *common.DelayedCounterProcessor
-	config               *config.TunnelConfig
-	conn                 transport.Conn
-	streams              *streams.StreamManager
-	adapter              common.TunnelAdapter
-	inbound              common.PacketQueue
-	outbound             *queue.FIFO[network.IPPacket]
-	bufferPool           common.BufferPool
-	authenticator        common.Authenticator
-	state                atomic.Int32
-	peerAddr             atomic.Value
-	conntrack            *Conntrack
-	started, closed      atomic.Bool
-	mainWg, mgrWg, outWg sync.WaitGroup
-	connError            chan error
-	events               chan *EventContext
+	logger          common.Logger
+	dropLogger      *common.DelayedCounterProcessor
+	config          *config.TunnelConfig
+	conn            transport.Conn
+	streams         *streams.StreamManager
+	adapter         common.TunnelAdapter
+	inbound         *queue.FIFO[network.IPPacket]
+	outbound        *queue.FIFO[network.IPPacket]
+	bufferPool      common.BufferPool
+	authenticator   common.Authenticator
+	state           atomic.Int32
+	peerAddr        atomic.Value
+	conntrack       *Conntrack
+	started, closed atomic.Bool
+	mainWg, mgrWg   sync.WaitGroup
+	inWg, outWg     sync.WaitGroup
+	connError       chan error
+	events          chan *EventContext
 }
 
 type atomicAddr struct {
@@ -166,7 +167,7 @@ func (c *Client) manageConnection(ctx context.Context, dialFunc func(ctx context
 	c.resetClosed()
 
 	c.mgrWg.Go(func() { c.readFromAdapter(ctx) })
-	c.mgrWg.Go(func() { c.writeToAdapter() })
+	c.inWg.Go(func() { c.writeToAdapter() })
 	c.mgrWg.Go(func() { c.handleInbound(ctx, conn) })
 	c.outWg.Go(func() { c.handleOutbound(conn) })
 
@@ -223,10 +224,11 @@ func (c *Client) cancelAndSignalEvent(cancel context.CancelFunc, event *EventCon
 	if c.conn != nil {
 		_ = c.conn.Close()
 	}
+	// close the inbound queue
+	c.inbound.Close()
+	c.inWg.Wait()
 	// cancel the context
 	cancel()
-	// close the inbound queue
-	close(c.inbound)
 	// signal the event
 	if event != nil {
 		c.signalEvent(event)
@@ -301,7 +303,7 @@ func (c *Client) setupQueues() {
 			int(c.config.Wred.MaxThreshold*100))
 	}
 
-	c.inbound = make(common.PacketQueue, queueSize)
+	c.inbound = queue.NewFIFO[network.IPPacket](queueSize)
 }
 
 func (c *Client) resetClosed() {

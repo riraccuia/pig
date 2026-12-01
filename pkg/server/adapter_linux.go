@@ -24,11 +24,16 @@ import (
 
 	"github.com/riraccuia/pig/pkg/adapter"
 	"github.com/riraccuia/pig/pkg/common"
+	"github.com/riraccuia/pig/pkg/config"
 	"github.com/riraccuia/pig/pkg/network"
 	"github.com/riraccuia/pig/pkg/queue"
 )
 
-func (s *Server) processInbound(ctx context.Context) {
+func (s *Server) processInbound() {
+	queueSize := s.config.QueueSize
+	if queueSize <= 0 {
+		queueSize = config.DefaultQueueSize
+	}
 	var queues []io.ReadWriteCloser
 	switch a := s.adapter.(type) {
 	case *adapter.TUNAdapter:
@@ -37,13 +42,13 @@ func (s *Server) processInbound(ctx context.Context) {
 		queues = append(queues, s.adapter)
 	}
 	for _, q := range queues {
-		pq := make(common.PacketQueue, s.config.QueueSize)
-		go s.processInboundQueue(ctx, q, pq)
+		pq := queue.NewFIFO[network.IPPacket](queueSize)
 		s.inbound = append(s.inbound, pq)
+		s.inWg.Go(func() { s.processInboundQueue(q, pq) })
 	}
 }
 
-func (s *Server) getInboundPktQueue() common.PacketQueue {
+func (s *Server) getInboundPktQueue() *queue.FIFO[network.IPPacket] {
 	queueID := s._next_queue_id.Add(1) % uint64(len(s.inbound))
 	return s.inbound[queueID]
 }
@@ -111,12 +116,19 @@ func (s *Server) readFromTunQueue(ctx context.Context, q io.Reader) {
 	}
 }
 
-func (s *Server) processInboundQueue(ctx context.Context, q io.Writer, pq common.PacketQueue) {
+func (s *Server) processInboundQueue(q io.Writer, pq *queue.FIFO[network.IPPacket]) {
 	for {
-		select {
-		case <-ctx.Done():
+		pkts, empty, closed := pq.TryPopAll()
+		if empty && closed {
 			return
-		case pkt := <-pq:
+		}
+		if empty {
+			pkts = pq.PopAll()
+		}
+		if pkts == nil {
+			return
+		}
+		for _, pkt := range pkts {
 			totalLen := pkt.TotalLength()
 			if totalLen > 0 && totalLen <= len(pkt.Bytes()) {
 				_, err := q.Write(pkt.Bytes()[:totalLen])

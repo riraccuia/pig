@@ -107,13 +107,10 @@ func (client *ClientTunnel) handleInbound(ctx context.Context, connOrStream io.R
 
 			pkt.UpdateChecksum()
 
-			inbound <- pkt
-			/*select {
-			case inbound <- pkt:
-			default:
-				client.logger.Errorf("inbound queue is full, dropping packet")
-				client.parent.bufferPool.PutBuffer(buf)
-			}*/
+			if err := inbound.Push(pkt); err != nil {
+				client.logger.Errorf("failed to push packet to inbound queue: %v", err)
+				client.parent.bufferPool.PutBuffer(pkt.Bytes())
+			}
 
 			processed += totalLen
 		}

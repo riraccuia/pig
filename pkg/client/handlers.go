@@ -132,10 +132,9 @@ func (c *Client) processInbound(ctx context.Context, connOrStream io.ReadWriteCl
 			}
 
 			pkt.UpdateChecksum()
-			select {
-			case c.inbound <- pkt:
-			default:
-				c.logger.Errorf("adapter inbound queue full, dropping packet")
+			err := c.inbound.Push(pkt)
+			if err != nil {
+				c.logger.Errorf("failed to push packet to inbound queue: %v", err)
 				c.bufferPool.PutBuffer(pkt.Bytes())
 			}
 
