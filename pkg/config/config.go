@@ -189,6 +189,7 @@ func (a *AdapterConfig) ToAdapterConfig() any {
 	case "tun":
 		cfg := a.AdapterConfig.(*AdapterTunConfig)
 		return &adapter.AdapterConfig{
+			Name:       cfg.AdapterName,
 			Address:    cfg.TunnelAddress,
 			MTU:        cfg.MTU,
 			MultiQueue: cfg.MultiQueue && runtime.GOOS == "linux",
@@ -227,6 +228,9 @@ type AdapterStdIOConfig struct {
 }
 
 type AdapterTunConfig struct {
+	// optional=true
+	// desc=Custom adapter name. If not provided, the OS default tun naming will be used (e.g. tun0, tun1, etc.).
+	AdapterName string `toml:"adapter_name,omitempty" json:"adapter_name,omitzero"`
 	// optional=true
 	// desc=CIDR format.
 	TunnelAddress []string `toml:"tunnel_address,omitempty" json:"tunnel_address,omitzero"`

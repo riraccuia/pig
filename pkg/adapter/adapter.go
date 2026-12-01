@@ -30,7 +30,7 @@ const (
 )
 
 type AdapterConfig struct {
-	Type    AdapterType
+	Name    string
 	Address []string
 	MTU     int
 	// MultiQueue enables tun multi-queue support.

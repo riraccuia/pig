@@ -73,6 +73,13 @@ type ifreqName struct {
 	_    [16]byte
 }
 
+// ifreqPtr matches FreeBSD struct ifreq with ifr_data (pointer) in the union.
+type ifreqPtr struct {
+	Name [unix.IFNAMSIZ]byte
+	Data uintptr
+	_    [16 - unsafe.Sizeof(uintptr(0))]byte
+}
+
 type ifreqMTU struct {
 	Name [unix.IFNAMSIZ]byte
 	MTU  int32
@@ -140,7 +147,7 @@ type in6_ifreq struct {
 }
 
 // configureTUN creates and configures a TUN interface on FreeBSD.
-// The kernel assigns tunN; IFHEAD mode prepends a 4-byte address-family header.
+// If config.Name is empty, the kernel assigns tunN; IFHEAD mode prepends a 4-byte address-family header.
 func configureTUN(config *AdapterConfig) (ifName string, adapter *tunAdapter, err error) {
 	tunFile, err := os.OpenFile("/dev/tun", unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -158,6 +165,14 @@ func configureTUN(config *AdapterConfig) (ifName string, adapter *tunAdapter, er
 		destroyTUN(ifName)
 		tunFile.Close()
 		return "", nil, fmt.Errorf("%s: %w", op, e)
+	}
+
+	if config.Name != "" {
+		err = renameTUN(0, ifName, config.Name)
+		if err != nil {
+			return fail("rename", err)
+		}
+		ifName = config.Name
 	}
 
 	if err = unix.IoctlSetPointerInt(fd, TUNSIFHEAD, 1); err != nil {
@@ -199,6 +214,37 @@ func configureTUN(config *AdapterConfig) (ifName string, adapter *tunAdapter, er
 	}
 
 	return ifName, &tunAdapter{fd: tunFile, name: ifName}, nil
+}
+
+func renameTUN(netfd int, oldName, newName string) error {
+	if newName == "" || newName == oldName {
+		return nil
+	}
+	if len(newName) >= unix.IFNAMSIZ {
+		return fmt.Errorf("interface name too long: %q", newName)
+	}
+	var err error
+	if netfd == 0 {
+		netfd, err = unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("failed to create network control socket: %w", err)
+		}
+		defer unix.Close(netfd)
+	}
+
+	fmt.Printf("renameTUN: netfd=%d, oldName=%s, newName=%s\n", netfd, oldName, newName)
+
+	var newnp [unix.IFNAMSIZ]byte
+	copy(newnp[:], newName)
+
+	var ifr ifreqPtr
+	copy(ifr.Name[:], oldName)
+	ifr.Data = uintptr(unsafe.Pointer(&newnp[0]))
+
+	if err = unix.IoctlSetInt(netfd, unix.SIOCSIFNAME, int(uintptr(unsafe.Pointer(&ifr)))); err != nil {
+		return fmt.Errorf("SIOCSIFNAME %s -> %s: %w", oldName, newName, err)
+	}
+	return nil
 }
 
 func tunName(fd int) (string, error) {
