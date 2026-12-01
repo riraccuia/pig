@@ -22,6 +22,8 @@ import (
 	"net"
 )
 
+var errRoutesUnsupported = errors.New("route management not implemented for this platform")
+
 // Stub implementation for GetAdapterIP on non-macOS platforms.
 type stubManager struct{}
 
@@ -38,11 +40,11 @@ func (b *stubManager) startWatch(ctx context.Context, onChange func(), routeTabl
 }
 
 func (b *stubManager) applyRoute(rt *Route) error {
-	return nil
+	return errRoutesUnsupported
 }
 
 func (b *stubManager) deleteRoute(rt *Route) error {
-	return nil
+	return errRoutesUnsupported
 }
 
 func (s *stubManager) close() error {
