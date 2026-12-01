@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build darwin || freebsd
+
 package route
 
 import (
@@ -26,7 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type darwinBackend struct {
+type bsdBackend struct {
 	socketV4 int
 	socketV6 int
 	onChange func()
@@ -53,7 +55,7 @@ func newBackend() (platformBackend, error) {
 		return nil, err
 	}
 
-	backend := &darwinBackend{
+	backend := &bsdBackend{
 		socketV4: fdV4,
 		socketV6: fdV6,
 	}
@@ -61,13 +63,13 @@ func newBackend() (platformBackend, error) {
 	return backend, nil
 }
 
-func (b *darwinBackend) startWatch(ctx context.Context, onChange func(), routeTableV4, routeTableV6 *Table) error {
+func (b *bsdBackend) startWatch(ctx context.Context, onChange func(), routeTableV4, routeTableV6 *Table) error {
 	b.onChange = onChange
 	go b.monitorRoutes(routeTableV4, routeTableV6)
 	return nil
 }
 
-func (b *darwinBackend) close() error {
+func (b *bsdBackend) close() error {
 	if b.socketV4 != 0 {
 		err := unix.Close(b.socketV4)
 		b.socketV4 = 0
@@ -85,7 +87,7 @@ func (b *darwinBackend) close() error {
 	return nil
 }
 
-func (b *darwinBackend) routeSocketForIP(ip net.IP) (int, error) {
+func (b *bsdBackend) routeSocketForIP(ip net.IP) (int, error) {
 	if ip.To4() != nil {
 		if b.socketV4 == 0 {
 			return 0, fmt.Errorf("IPv4 route socket is closed")
@@ -98,11 +100,11 @@ func (b *darwinBackend) routeSocketForIP(ip net.IP) (int, error) {
 	return b.socketV6, nil
 }
 
-func (b *darwinBackend) routeSocketForRoute(rt *Route) (int, error) {
+func (b *bsdBackend) routeSocketForRoute(rt *Route) (int, error) {
 	return b.routeSocketForIP(rt.Destination.IP)
 }
 
-func (b *darwinBackend) applyRoute(rt *Route) error {
+func (b *bsdBackend) applyRoute(rt *Route) error {
 	msg, err := b.buildRouteMessage(rt, unix.RTM_ADD, 0)
 	if err != nil {
 		return fmt.Errorf("failed to build route message: %w", err)
@@ -121,7 +123,7 @@ func (b *darwinBackend) applyRoute(rt *Route) error {
 	return nil
 }
 
-func (b *darwinBackend) deleteRoute(rt *Route) error {
+func (b *bsdBackend) deleteRoute(rt *Route) error {
 	msg, err := b.buildRouteMessageRaw(rt, unix.RTM_DELETE, 0)
 	if err != nil {
 		return fmt.Errorf("failed to build route message: %w", err)
@@ -140,7 +142,7 @@ func (b *darwinBackend) deleteRoute(rt *Route) error {
 	return nil
 }
 
-func (b *darwinBackend) loadRoutes() ([]*Route, error) {
+func (b *bsdBackend) loadRoutes() ([]*Route, error) {
 	msgs, err := b.getRouteMessages()
 	if err != nil {
 		return nil, err
@@ -152,10 +154,7 @@ func (b *darwinBackend) loadRoutes() ([]*Route, error) {
 			routes = append(routes, rt)
 			return
 		}
-		if rm.Flags&(unix.RTF_WASCLONED) != 0 {
-			return
-		}
-		if rm.Flags&unix.RTF_IFSCOPE != 0 {
+		if !keepLoadedRoute(rm.Flags) {
 			return
 		}
 		routes = append(routes, rt)
@@ -164,7 +163,7 @@ func (b *darwinBackend) loadRoutes() ([]*Route, error) {
 	return routes, nil
 }
 
-func (b *darwinBackend) getRouteMessages() ([]route.Message, error) {
+func (b *bsdBackend) getRouteMessages() ([]route.Message, error) {
 	rib, err := route.FetchRIB(unix.AF_UNSPEC, route.RIBTypeRoute, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch routing table: %w", err)
@@ -179,7 +178,7 @@ func (b *darwinBackend) getRouteMessages() ([]route.Message, error) {
 	return msgs, nil
 }
 
-func (b *darwinBackend) processRouteMessages(msgs []route.Message, fn func(*Route, *route.RouteMessage)) {
+func (b *bsdBackend) processRouteMessages(msgs []route.Message, fn func(*Route, *route.RouteMessage)) {
 	for _, msg := range msgs {
 		rm, ok := msg.(*route.RouteMessage)
 		if !ok {
@@ -195,7 +194,7 @@ func (b *darwinBackend) processRouteMessages(msgs []route.Message, fn func(*Rout
 	}
 }
 
-func (b *darwinBackend) convertRouteMessage(rm *route.RouteMessage) (*Route, error) {
+func (b *bsdBackend) convertRouteMessage(rm *route.RouteMessage) (*Route, error) {
 	var (
 		rt            = &Route{}
 		destination   net.IP
@@ -272,7 +271,7 @@ func (b *darwinBackend) convertRouteMessage(rm *route.RouteMessage) (*Route, err
 	return rt, nil
 }
 
-func (b *darwinBackend) monitorRoutes(routeTableV4, routeTableV6 *Table) {
+func (b *bsdBackend) monitorRoutes(routeTableV4, routeTableV6 *Table) {
 	monSocket, err := openRouteSocket(0)
 	if err != nil {
 		return
@@ -295,7 +294,7 @@ func (b *darwinBackend) monitorRoutes(routeTableV4, routeTableV6 *Table) {
 	}
 }
 
-func (b *darwinBackend) parseRouteMessage(msg []byte, routeTableV4, routeTableV6 *Table) {
+func (b *bsdBackend) parseRouteMessage(msg []byte, routeTableV4, routeTableV6 *Table) {
 	msgs, err := route.ParseRIB(route.RIBTypeRoute, msg)
 	if err != nil {
 		msgs, err = route.ParseRIB(route.RIBTypeInterface, msg)
@@ -313,7 +312,7 @@ func (b *darwinBackend) parseRouteMessage(msg []byte, routeTableV4, routeTableV6
 	}
 }
 
-func (b *darwinBackend) handleRouteMessage(msg *route.RouteMessage, routeTableV4, routeTableV6 *Table) {
+func (b *bsdBackend) handleRouteMessage(msg *route.RouteMessage, routeTableV4, routeTableV6 *Table) {
 	if msg.Type != unix.RTM_ADD && msg.Type != unix.RTM_DELETE {
 		return
 	}
@@ -330,16 +329,14 @@ func (b *darwinBackend) handleRouteMessage(msg *route.RouteMessage, routeTableV4
 		routeTable = routeTableV6
 	}
 
-	isLLInfo := msg.Flags&unix.RTF_LLINFO != 0
-
-	if !isLLInfo && msg.Flags&unix.RTF_IFSCOPE != 0 {
+	if skipScopedRoute(msg.Flags) {
 		return
 	}
 
 	// isDefault := routeToPrefixBits(rt) == 0 && isValidGateway(rt.Gateway, rm.Flags)
 
 	if msg.Type == unix.RTM_ADD {
-		if !isLLInfo && msg.Flags&(unix.RTF_WASCLONED) != 0 {
+		if skipClonedRouteAdd(msg.Flags) {
 			return
 		}
 		systemRoute, err := b.getSystemRoute(rt.Destination.IP)
@@ -359,7 +356,7 @@ func (b *darwinBackend) handleRouteMessage(msg *route.RouteMessage, routeTableV4
 	b.onChange()
 }
 
-func (b *darwinBackend) createInetAddr(ip net.IP, zoneID int) route.Addr {
+func (b *bsdBackend) createInetAddr(ip net.IP, zoneID int) route.Addr {
 	if ip.To4() != nil {
 		var ip4 [4]byte
 		copy(ip4[:], ip.To4())
@@ -370,7 +367,7 @@ func (b *darwinBackend) createInetAddr(ip net.IP, zoneID int) route.Addr {
 	return &route.Inet6Addr{IP: ip6}
 }
 
-func (b *darwinBackend) calculateNetworkAddress(ipnet *net.IPNet) net.IP {
+func (b *bsdBackend) calculateNetworkAddress(ipnet *net.IPNet) net.IP {
 	ones, bits := ipnet.Mask.Size()
 	if ones == bits {
 		return ipnet.IP
@@ -385,7 +382,7 @@ func linkAddrForInterface(name string, index int) route.Addr {
 	}
 }
 
-func (b *darwinBackend) buildRouteMessageRaw(rt *Route, msgType int, flags int) ([]byte, error) {
+func (b *bsdBackend) buildRouteMessageRaw(rt *Route, msgType int, flags int) ([]byte, error) {
 	var (
 		addrs = make([]route.Addr, unix.RTAX_MAX)
 		msg   = &route.RouteMessage{
@@ -425,14 +422,14 @@ func (b *darwinBackend) buildRouteMessageRaw(rt *Route, msgType int, flags int) 
 	maskIP := net.IP(rt.Destination.Mask)
 	addrs[unix.RTAX_NETMASK] = b.createInetAddr(maskIP, 0)
 
-	msg.Flags |= flags | unix.RTF_UP | unix.RTF_STATIC | unix.RTF_PRCLONING
+	msg.Flags |= flags | routeMessageFlags()
 
 	msg.Addrs = addrs
 
 	return msg.Marshal()
 }
 
-func (b *darwinBackend) buildRouteMessage(rt *Route, msgType int, flags int) ([]byte, error) {
+func (b *bsdBackend) buildRouteMessage(rt *Route, msgType int, flags int) ([]byte, error) {
 
 	switch {
 	case rt.Gateway != nil:
@@ -458,14 +455,10 @@ func isValidGateway(ip net.IP, routeFlags int) bool {
 	if ip.To4() != nil && ip.IsLinkLocalUnicast() {
 		return false
 	}
-	if routeFlags&unix.RTF_IFSCOPE != 0 {
-		// e.g. "default fe80::%utun0"
-		return false
-	}
-	return true
+	return gatewayFlagsAllowed(routeFlags)
 }
 
-func (b *darwinBackend) getSystemRoute(dst net.IP) (*Route, error) {
+func (b *bsdBackend) getSystemRoute(dst net.IP) (*Route, error) {
 	if dst == nil {
 		return nil, fmt.Errorf("destination IP is nil")
 	}
