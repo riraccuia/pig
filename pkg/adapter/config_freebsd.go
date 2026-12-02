@@ -232,8 +232,6 @@ func renameTUN(netfd int, oldName, newName string) error {
 		defer unix.Close(netfd)
 	}
 
-	fmt.Printf("renameTUN: netfd=%d, oldName=%s, newName=%s\n", netfd, oldName, newName)
-
 	var newnp [unix.IFNAMSIZ]byte
 	copy(newnp[:], newName)
 
