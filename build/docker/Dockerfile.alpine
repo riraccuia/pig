@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+
+# Build context must be the repository root:
+#   docker build -f build/docker/Dockerfile.alpine .
+
+FROM golang:1.27-alpine AS builder
+RUN apk add --no-cache ca-certificates
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . ./
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.Version=${VERSION}" -o /out/pig ./cmd/pig
+
+FROM alpine:latest
+RUN apk add --no-cache ca-certificates nftables
+
+COPY build/docker/start.sh /start.sh
+RUN chmod +x /start.sh
+
+COPY --from=builder /out/pig /pig
+
+ENTRYPOINT ["/start.sh"]

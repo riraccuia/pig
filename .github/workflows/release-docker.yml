@@ -1,0 +1,109 @@
+name: Release (Docker / GHCR)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Git tag to build (e.g. v1.2.3)
+        required: true
+        type: string
+      docker_base_image:
+        description: Base image to use for the Docker build
+        required: true
+        default: alpine
+        type: choice
+        options:
+          - alpine
+          - debian-slim
+      latest:
+        description: Also tag this image as latest
+        required: true
+        type: boolean
+        default: true
+
+env:
+  # comma-separated; add architectures here
+  PLATFORMS: linux/amd64,linux/arm64
+  DOCKER_IMAGE_OPTIONS: |
+    debian-slim,build/docker/Dockerfile.debian
+    alpine,build/docker/Dockerfile.alpine
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    name: Build and push
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Resolve Dockerfile
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          choice="${{ inputs.docker_base_image }}"
+          file=""
+          while IFS=',' read -r name path; do
+            [[ -z "${name}" ]] && continue
+            if [[ "${name}" == "${choice}" ]]; then
+              file="${path}"
+              break
+            fi
+          done <<< "${DOCKER_IMAGE_OPTIONS}"
+          if [[ -z "${file}" ]]; then
+            echo "unknown base image choice: ${choice}" >&2
+            exit 1
+          fi
+          echo "docker_file_path=${file}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved ${choice} -> ${file}"
+
+      - name: Image name
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          repo="$(echo '${{ github.event.repository.name }}' | tr '[:upper:]' '[:lower:]')"
+          echo "name=ghcr.io/${owner}/${repo}" >> "${GITHUB_OUTPUT}"
+
+      - name: Docker metadata
+        id: docker_meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=${{ inputs.tag }}-${{ inputs.docker_base_image }}
+            type=raw,value=latest-${{ inputs.docker_base_image }},enable=${{ inputs.latest == true }}
+            type=raw,value=latest,enable=${{ inputs.latest == true && inputs.docker_base_image == 'alpine' }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ steps.base.outputs.docker_file_path }}
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          provenance: false
+          tags: ${{ steps.docker_meta.outputs.tags }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ inputs.tag }}

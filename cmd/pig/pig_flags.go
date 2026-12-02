@@ -195,11 +195,7 @@ func parsePigFlags(mode Mode, flagSet *flag.FlagSet) *Flags {
 			os.Exit(1)
 		}
 	})
-	if isFlagPassed(flagSet, FLAG_HTTP_PROXY) && isFlagPassed(flagSet, FLAG_NETCAT) {
-		fmt.Fprintf(os.Stderr, "The '-%s' and '-%s' flags cannot be used together.\n\n", FLAG_HTTP_PROXY, FLAG_NETCAT)
-		printListenConnectUsage(mode)
-		os.Exit(1)
-	}
+	validateAdapterFlags(mode, flagSet)
 	return flags
 }
 
@@ -645,6 +641,24 @@ func setupAdapterMode(cfg *config.Config, flags *Flags, flagSet *flag.FlagSet, l
 		return
 	}
 	setupTunMode(cfg, flags, flagSet, logger)
+}
+
+func validateAdapterFlags(mode Mode, flagSet *flag.FlagSet) {
+	httpProxyPassed := isFlagPassed(flagSet, FLAG_HTTP_PROXY)
+	socksProxyPassed := isFlagPassed(flagSet, FLAG_SOCKS_PROXY)
+	netcatPassed := isFlagPassed(flagSet, FLAG_NETCAT)
+
+	if netcatPassed && (httpProxyPassed || socksProxyPassed) {
+		fmt.Fprintf(os.Stderr, "The '-%s' flag cannot be mixed with other adapters.\n\n", FLAG_NETCAT)
+		printListenConnectUsage(mode)
+		os.Exit(1)
+	}
+
+	if httpProxyPassed && socksProxyPassed {
+		fmt.Fprintf(os.Stderr, "The '-%s' and '-%s' flags cannot be used together.\n\n", FLAG_HTTP_PROXY, FLAG_SOCKS_PROXY)
+		printListenConnectUsage(mode)
+		os.Exit(1)
+	}
 }
 
 func setupNetcatMode(cfg *config.Config, flags *Flags, flagSet *flag.FlagSet, logger common.Logger) (configured bool) {
