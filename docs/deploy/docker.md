@@ -22,7 +22,9 @@ cd pig
 
 | File | Path |
 |------|------|
-| Dockerfile | [`build/docker/Dockerfile`](../../build/docker/Dockerfile) |
+| Dockerfile (default → Debian) | [`build/docker/Dockerfile`](../../build/docker/Dockerfile) |
+| Dockerfile (Debian) | [`build/docker/Dockerfile.debian`](../../build/docker/Dockerfile.debian) |
+| Dockerfile (Alpine) | [`build/docker/Dockerfile.alpine`](../../build/docker/Dockerfile.alpine) |
 | Compose | [`build/docker/compose.yaml`](../../build/docker/compose.yaml) |
 | Entrypoint | [`build/docker/start.sh`](../../build/docker/start.sh) |
 

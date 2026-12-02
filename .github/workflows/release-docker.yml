@@ -19,14 +19,14 @@ on:
         description: Also tag this image as latest
         required: true
         type: boolean
-        default: false
+        default: true
 
 env:
   # comma-separated; add architectures here
   PLATFORMS: linux/amd64,linux/arm64
   DOCKER_IMAGE_OPTIONS: |
-    debian-slim,debian:stable-slim
-    alpine,alpine:latest
+    debian-slim,build/docker/Dockerfile.debian
+    alpine,build/docker/Dockerfile.alpine
 
 permissions:
   contents: read
@@ -42,26 +42,26 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
-      - name: Resolve base image
+      - name: Resolve Dockerfile
         id: base
         shell: bash
         run: |
           set -euo pipefail
           choice="${{ inputs.docker_base_image }}"
-          base=""
-          while IFS=',' read -r name image; do
+          file=""
+          while IFS=',' read -r name path; do
             [[ -z "${name}" ]] && continue
             if [[ "${name}" == "${choice}" ]]; then
-              base="${image}"
+              file="${path}"
               break
             fi
           done <<< "${DOCKER_IMAGE_OPTIONS}"
-          if [[ -z "${base}" ]]; then
+          if [[ -z "${file}" ]]; then
             echo "unknown base image choice: ${choice}" >&2
             exit 1
           fi
-          echo "image=${base}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved ${choice} -> ${base}"
+          echo "docker_file_path=${file}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved ${choice} -> ${file}"
 
       - name: Image name
         id: image
@@ -99,7 +99,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: build/docker/Dockerfile
+          file: ${{ steps.base.outputs.docker_file_path }}
           platforms: ${{ env.PLATFORMS }}
           push: true
           provenance: false
@@ -107,4 +107,3 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             VERSION=${{ inputs.tag }}
-            DOCKER_BASE_IMAGE=${{ steps.base.outputs.image }}
