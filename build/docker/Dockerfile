@@ -13,9 +13,15 @@ COPY . ./
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -ldflags="-s -w -X main.Version=${VERSION}" -o /out/pig ./cmd/pig
 
-FROM debian:stable-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates nftables
+ARG DOCKER_BASE_IMAGE=debian:stable-slim
+FROM ${DOCKER_BASE_IMAGE}
+RUN if command -v apt-get >/dev/null 2>&1; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends ca-certificates nftables \
+        && rm -rf /var/lib/apt/lists/*; \
+    else \
+        apk add --no-cache ca-certificates nftables; \
+    fi
 
 COPY build/docker/start.sh /start.sh
 RUN chmod +x /start.sh

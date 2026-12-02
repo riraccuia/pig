@@ -7,6 +7,14 @@ on:
         description: Git tag to build (e.g. v1.2.3)
         required: true
         type: string
+      docker_base_image:
+        description: Base image to use for the Docker build
+        required: true
+        default: alpine
+        type: choice
+        options:
+          - alpine
+          - debian-slim
       latest:
         description: Also tag this image as latest
         required: true
@@ -16,6 +24,9 @@ on:
 env:
   # comma-separated; add architectures here
   PLATFORMS: linux/amd64,linux/arm64
+  DOCKER_IMAGE_OPTIONS: |
+    debian-slim,debian:stable-slim
+    alpine,alpine:latest
 
 permissions:
   contents: read
@@ -31,15 +42,26 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
-      - name: Validate tag exists
+      - name: Resolve base image
+        id: base
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ inputs.tag }}"
-          if ! git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
-            echo "tag not found: ${tag}" >&2
+          choice="${{ inputs.docker_base_image }}"
+          base=""
+          while IFS=',' read -r name image; do
+            [[ -z "${name}" ]] && continue
+            if [[ "${name}" == "${choice}" ]]; then
+              base="${image}"
+              break
+            fi
+          done <<< "${DOCKER_IMAGE_OPTIONS}"
+          if [[ -z "${base}" ]]; then
+            echo "unknown base image choice: ${choice}" >&2
             exit 1
           fi
+          echo "image=${base}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved ${choice} -> ${base}"
 
       - name: Image name
         id: image
@@ -56,8 +78,9 @@ jobs:
         with:
           images: ${{ steps.image.outputs.name }}
           tags: |
-            type=raw,value=${{ inputs.tag }}
-            type=raw,value=latest,enable=${{ inputs.latest }}
+            type=raw,value=${{ inputs.tag }}-${{ inputs.docker_base_image }}
+            type=raw,value=latest-${{ inputs.docker_base_image }},enable=${{ inputs.latest == true }}
+            type=raw,value=latest,enable=${{ inputs.latest == true && inputs.docker_base_image == 'alpine' }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -79,7 +102,9 @@ jobs:
           file: build/docker/Dockerfile
           platforms: ${{ env.PLATFORMS }}
           push: true
+          provenance: false
           tags: ${{ steps.docker_meta.outputs.tags }}
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             VERSION=${{ inputs.tag }}
+            DOCKER_BASE_IMAGE=${{ steps.base.outputs.image }}
