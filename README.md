@@ -10,7 +10,7 @@ Each side picks an [adapter](docs/index.md#adapters): a [TUN](docs/adapters/tun.
 Pig can handle multiple connected tunnels at the same time, and/or chain them to create mesh networks.  
 It can also connect to any [WireGuard](docs/transports/wireguard.md) server, inlcuding ones from many known VPN providers.
 
-It is small and runs on Linux, macOS, and Windows.  
+It is small and runs on Linux, macOS, FreeBSD and Windows.\
 The project is in early development, please open an issue if you find any bugs or have any suggestions.
 
 ## Why
@@ -32,6 +32,15 @@ Pig can be used as:
 - a **site-to-site / mesh hop**: chain pigs, or mix pig tunnels with WireGuard VPNs in one process.
 - a **transport lab**: pick [QUIC, TLS, WebSocket, WireGuard, DTLS, TLS-in-ICMP](docs/reference/cli/protos.md), or `-P .` to let pig choose.
 - a **local proxy**: point apps at a local [HTTP](docs/adapters/http_proxy.md) or [SOCKS](docs/adapters/socks_proxy.md) proxy so their traffic traverses the tunnel. No TUN, no routing, no admin privilege required.
+
+## Platforms
+
+Pig was compiled and tested on the following platforms:
+
+- Linux: amd64, arm64, armv6 (arm11)
+- macOS: arm64 (Apple Silicon)
+- Windows: amd64
+- FreeBSD: amd64
 
 ## Getting started
 
