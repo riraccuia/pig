@@ -19,7 +19,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/riraccuia/pig/pkg/common"
 	"github.com/riraccuia/pig/pkg/network"
 	"github.com/riraccuia/pig/pkg/transport"
 )
@@ -37,10 +36,6 @@ func (client *ClientTunnel) handleInbound(ctx context.Context, connOrStream io.R
 	unprocessed := buffer[:0]
 
 	for {
-		if common.IsContextDone(ctx) {
-			return
-		}
-
 		if idleTimeout > 0 {
 			connOrStream.(transport.DeadLiner).SetReadDeadline(time.Now().Add(idleTimeout))
 		}

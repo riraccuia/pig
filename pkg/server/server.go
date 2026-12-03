@@ -41,7 +41,7 @@ type Server struct {
 	ipPool, ipPool6 *IPPool
 	bufferPool      common.BufferPool
 	inbound         []*queue.FIFO[network.IPPacket]
-	outbound        common.PacketQueue
+	outbound        *queue.FIFO[network.IPPacket]
 	authenticator   common.Authenticator
 	_next_queue_id  atomic.Uint64
 	started, closed atomic.Bool
@@ -72,7 +72,7 @@ func NewWithAdapter(logger common.Logger, tunnelCfg *config.TunnelConfig, adapte
 		config:        tunnelCfg,
 		adapter:       adapter,
 		sigError:      make(chan error),
-		outbound:      make(common.PacketQueue, queueSize),
+		outbound:      queue.NewFIFO[network.IPPacket](queueSize),
 		bufferPool:    common.DefaultBufferPool,
 		authenticator: authenticator,
 		acceptOnce:    tunnelCfg.AcceptOnce,
@@ -184,7 +184,7 @@ func (s *Server) Close() error {
 
 	// close the server outbound queue and wait for the last
 	// packets to be processed
-	close(s.outbound)
+	s.outbound.Close()
 	s.outWg.Wait()
 
 	// Close all client connections
@@ -227,6 +227,8 @@ func (s *Server) Wait() {
 		return
 	}
 	s.wg.Wait()
+	s.outWg.Wait()
+	s.inWg.Wait()
 }
 
 func (s *Server) buildIPPool(adapter common.TunnelAdapter) {

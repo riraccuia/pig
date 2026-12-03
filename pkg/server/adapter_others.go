@@ -57,7 +57,12 @@ func (s *Server) readFromAdapter(ctx context.Context) {
 			pkt = network.IPv6Packet(buffer[:n])
 		}
 
-		s.outbound <- pkt
+		err = s.outbound.Push(pkt)
+		if err != nil {
+			s.logger.Debugf("failed to push packet from adapter to outbound queue, dropping packet: %v", err)
+			s.bufferPool.PutBuffer(buffer)
+			continue
+		}
 		/*select {
 		case s.outbound <- pkt:
 		default:
@@ -110,23 +115,35 @@ func (s *Server) processInboundQueue(q io.Writer, pq *queue.FIFO[network.IPPacke
 }
 
 func (s *Server) processOutbound(ctx context.Context) {
-	for pkt := range s.outbound {
-		_client, ok := s.clients.Load(pkt.DestinationIP().String())
-		if !ok {
-			s.bufferPool.PutBuffer(pkt.Bytes())
-			continue
+	for {
+		pkts, empty, closed := s.outbound.TryPopAll()
+		if empty && closed {
+			return
 		}
-		client := _client.(*ClientTunnel)
+		if empty {
+			pkts = s.outbound.PopAll()
+		}
+		if pkts == nil {
+			return
+		}
+		for _, pkt := range pkts {
+			_client, ok := s.clients.Load(pkt.DestinationIP().String())
+			if !ok {
+				s.bufferPool.PutBuffer(pkt.Bytes())
+				continue
+			}
+			client := _client.(*ClientTunnel)
 
-		err := client.outbound.Push(pkt)
-		if err == queue.ErrWREDDropped || err == queue.ErrDropped {
-			client.dropLogger.Incr(1, uint64(pkt.TotalLength()))
-			s.bufferPool.PutBuffer(pkt.Bytes())
-			continue
-		}
-		if err != nil {
-			s.bufferPool.PutBuffer(pkt.Bytes())
-			continue
+			err := client.outbound.Push(pkt)
+			if err == queue.ErrWREDDropped || err == queue.ErrDropped {
+				client.dropLogger.Incr(1, uint64(pkt.TotalLength()))
+				s.bufferPool.PutBuffer(pkt.Bytes())
+				continue
+			}
+			if err != nil {
+				s.bufferPool.PutBuffer(pkt.Bytes())
+				continue
+			}
 		}
 	}
 }

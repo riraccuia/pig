@@ -12,16 +12,17 @@ import (
 	"time"
 
 	"github.com/riraccuia/pig/pkg/adapter"
-	"github.com/riraccuia/pig/pkg/common"
 	"github.com/riraccuia/pig/pkg/config"
 	"github.com/riraccuia/pig/pkg/log"
+	"github.com/riraccuia/pig/pkg/network"
+	"github.com/riraccuia/pig/pkg/queue"
 	"github.com/riraccuia/pig/pkg/transport"
 )
 
 // TestOutboundDrainOnClose drives Start → accept → stdio read → EOF → Close.
 // The outbound queue is shrunk to 1 before Start and each stdin read is capped
 // so many packets contend for that single slot; Close must drain what is still
-// queued before tearing down the client, or the conn payload is truncated.
+// queued before Server.Wait returns, or the conn payload is truncated.
 func TestOutboundDrainOnClose(t *testing.T) {
 	const chunk = 32
 	payload := bytes.Repeat([]byte("drain-"), 256) // 1536 bytes → 48 packets
@@ -48,7 +49,7 @@ func TestOutboundDrainOnClose(t *testing.T) {
 		t.Fatalf("NewWithAdapter: %v", err)
 	}
 	// Tiny server outbound queue so packets are still in-flight at Close.
-	s.outbound = make(common.PacketQueue, 1)
+	s.outbound = queue.NewFIFO[network.IPPacket](1)
 
 	conn := newFakeConn()
 	ln := newFakeListener(conn)
@@ -65,6 +66,13 @@ func TestOutboundDrainOnClose(t *testing.T) {
 		return ok
 	})
 
+	// Start Wait before EOF so it is blocked before Close clears started.
+	waitDone := make(chan struct{})
+	go func() {
+		s.Wait()
+		close(waitDone)
+	}()
+
 	if _, err := pw.Write(payload); err != nil {
 		t.Fatalf("write payload: %v", err)
 	}
@@ -72,17 +80,12 @@ func TestOutboundDrainOnClose(t *testing.T) {
 		t.Fatalf("close pipe writer: %v", err)
 	}
 
-	// Adapter EOF → sigError → Start's watcher → Close.
-	// Wait for the client conn to close — that happens after outbound drain
-	// and client.outWg.Wait. (!s.started flips at the *start* of Close.)
-	waitFor(t, "client conn close", func() bool {
-		select {
-		case <-conn.closed:
-			return true
-		default:
-			return false
-		}
-	})
+	// Adapter EOF → sigError → Close; Wait covers wg + outWg + inWg drain.
+	select {
+	case <-waitDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Server.Wait")
+	}
 
 	got := collectUDPPayloads(conn.bytes())
 	if !bytes.Equal(got, payload) {
