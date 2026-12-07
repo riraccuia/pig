@@ -3,6 +3,7 @@ package queue
 import (
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -257,6 +258,49 @@ func TestFIFOPushUnblocksWhenNotFull(t *testing.T) {
 	want := []int{2, 3}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestFIFOPopAllWakesAllBlockedPushers(t *testing.T) {
+	const n = 4
+	q := fullFIFO(t, n)
+
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			if err := q.Push(100 + i); err != nil {
+				t.Errorf("Push(%d): %v", 100+i, err)
+			}
+		})
+	}
+	time.Sleep(20 * time.Millisecond) // let pushers block on the full queue
+
+	_ = q.PopAll()
+	waitGroupTimeout(t, &wg, time.Second)
+}
+
+func fullFIFO(t *testing.T, n int) *FIFO[int] {
+	t.Helper()
+	q := NewFIFO[int](n)
+	for i := range n {
+		if err := q.Push(i); err != nil {
+			t.Fatalf("Push(%d): %v", i, err)
+		}
+	}
+	return q
+}
+
+func waitGroupTimeout(t *testing.T, wg *sync.WaitGroup, d time.Duration) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatal("blocked pushers were not all woken")
 	}
 }
 

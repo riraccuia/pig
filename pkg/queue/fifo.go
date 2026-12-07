@@ -146,10 +146,11 @@ func (f *FIFO[T]) pop() T {
 	item := f.queue[f.rCursor]
 	f.queue[f.rCursor] = zero[T]()
 	f.rCursor = (f.rCursor + 1) % f.length
-	if f.elems == f.length {
+	wasFull := f.elems == f.length
+	f.elems--
+	if wasFull {
 		f.wcond.Signal()
 	}
-	f.elems--
 	return item
 }
 
@@ -160,6 +161,7 @@ func (f *FIFO[T]) popAll() []T {
 		}
 		f.rcond.Wait()
 	}
+	wasFull := f.elems == f.length
 	n := f.elems
 	items := make([]T, n)
 	for i := 0; i < n; i++ {
@@ -167,10 +169,10 @@ func (f *FIFO[T]) popAll() []T {
 		f.queue[f.rCursor] = zero[T]()
 		f.rCursor = (f.rCursor + 1) % f.length
 	}
-	if f.elems == f.length {
-		f.wcond.Signal()
-	}
 	f.elems = 0
+	if wasFull {
+		f.wcond.Broadcast()
+	}
 	return items
 }
 
