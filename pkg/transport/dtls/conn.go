@@ -16,6 +16,7 @@ package dtls
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net"
 
@@ -52,10 +53,17 @@ func (c DTLSConn) String() string {
 	default:
 		dtlsVersion = "unknown"
 	}
-	return fmt.Sprintf("proto=%s | dtls=%s,cipher=%s",
+	sigInfo := ""
+	if len(dtlsState.PeerCertificates) > 0 {
+		if leafCert, err := x509.ParseCertificate(dtlsState.PeerCertificates[0]); err == nil {
+			sigInfo = fmt.Sprintf(",sig_alg=%s", leafCert.SignatureAlgorithm)
+		}
+	}
+	return fmt.Sprintf("proto=%s | dtls=%s,cipher=%s%s",
 		config.TransportDTLS,
 		dtlsVersion,
 		dtlsState.CipherSuiteID.String(),
+		sigInfo,
 	)
 }
 

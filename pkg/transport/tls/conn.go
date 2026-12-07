@@ -32,11 +32,17 @@ func (c TLSConn) String() string {
 	if !tlsState.HandshakeComplete {
 		return fmt.Sprintf("proto=%s | handshake not completed", config.TransportTLS)
 	}
-	return fmt.Sprintf("proto=%s | tls=%s,cipher=%s,curve=%s",
+	sigInfo := ""
+	if len(tlsState.PeerCertificates) > 0 {
+		leafCert := tlsState.PeerCertificates[0]
+		sigInfo = fmt.Sprintf(",sig_alg=%s", leafCert.SignatureAlgorithm)
+	}
+	return fmt.Sprintf("proto=%s | tls=%s,cipher=%s,curve=%s%s",
 		config.TransportTLS,
 		tls.VersionName(tlsState.Version),
 		tls.CipherSuiteName(tlsState.CipherSuite),
 		tlsState.CurveID.String(),
+		sigInfo,
 	)
 }
 

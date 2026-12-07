@@ -57,7 +57,7 @@ func (c *Controller) getClientDialFunc(tunnelInfo *TunnelInfo, mtu int) (func(ct
 
 		tunnelInfo.NewActiveRoute(c.bypassTarget(tunnelInfo.Logger, tunnelAddr.IP))
 
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionConnect, cfg)
+		tlsConfig, err := c.createClientTLSConfig(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create TLS config: %w", err)
 		}

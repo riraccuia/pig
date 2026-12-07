@@ -43,11 +43,17 @@ func (c QuicConn) String() string {
 	if !tlsState.HandshakeComplete {
 		return fmt.Sprintf("proto=%s | handshake not completed", config.TransportQUIC)
 	}
-	return fmt.Sprintf("proto=%s | quic=stdlib | tls=%s,cipher=%s,curve=%s",
+	sigInfo := ""
+	if len(tlsState.PeerCertificates) > 0 {
+		leafCert := tlsState.PeerCertificates[0]
+		sigInfo = fmt.Sprintf(",sig_alg=%s", leafCert.SignatureAlgorithm)
+	}
+	return fmt.Sprintf("proto=%s | quic=stdlib | tls=%s,cipher=%s,curve=%s%s",
 		config.TransportQUIC,
 		tls.VersionName(tlsState.Version),
 		tls.CipherSuiteName(tlsState.CipherSuite),
 		tlsState.CurveID.String(),
+		sigInfo,
 	)
 }
 

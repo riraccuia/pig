@@ -23,6 +23,26 @@ It is also a privacy focused tool that I started for my personal use.
 Avoiding a hard protocol lock matters when a tunnel is also a privacy boundary.  
 Pig's bet is on flexibility. Its data plane does not know about concrete adapters or transports, it only uses a shared contract that every adapter and protocol must satisfy so new ones can be swapped in without changing how traffic flows.
 
+## Post Quantum Cryptography
+
+Starting from **v0.2.6** and in line with the December 2026 [NSA advisory](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF), pig cryptographic defaults evolve as follows:
+- (D)TLS versions prior to 1.3 are now disabled by default.
+- Generated certificates:
+  * Default to ML-DSA-87 on transports that support ML-DSA.
+  * Default to RSA 3072 key sizes on transports that do not support ML-DSA.
+- The Key exchange algorithm preference remains driven by the Go defaults (1.27.4 as of Dec 7 2026). A new version will be published as soon as go 1.27.5 is released, which moves P-256 and X25519 as last resort curves.
+
+<details>
+<summary>Default key exchange order (by pig transport)</summary>
+
+| Protocol | Encryption | Key exchange preference (high -> low) | Pig default signature scheme |
+| --- | --- | --- | --- |
+| `quic`, `tls`, `ws`, `tls-in-icmp` | TLS 1.3 | Go 1.27.4 default:<br>1. X25519MLKEM768<br>2. SecP256r1MLKEM768<br>3. SecP384r1MLKEM1024<br>4. MLKEM1024<br>5. X25519<br>6. CurveP256<br>7. CurveP384<br>8. CurveP521 | ML-DSA-87 |
+| `dtls` | DTLS 1.3 | pion/dtls v4 (client):<br>1. X25519<br>2. X25519MLKEM768<br>3. P-256<br>4. P-384<br><br>server leads with: X25519MLKEM768 | RSA 3072 |
+| `wg` | Noise / WireGuard | wireguard-go:<br>1. X25519 | - |
+
+</details>
+
 ## What you can do
 
 Pig can be used as: 

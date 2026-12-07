@@ -1,12 +1,14 @@
 # JWT Signing Tool
 
-A command-line tool for generating JWT tokens with RSA or ED25519 signatures. The tool provides both interactive key pair generation (with optional file storage) and token signing capabilities.
+A command-line tool for generating JWT tokens with ML-DSA, RSA, or ED25519 signatures. The tool provides both interactive key pair generation (with optional file storage) and token signing capabilities.
+
+ML-DSA-87 is the default algorithm.
 
 ## Features
 
-- Interactive key pair generation (RSA and ED25519)
+- Interactive key pair generation (ML-DSA, RSA, and ED25519)
 - Optional key storage (in-memory or file-based)
-- Support for RSA (RS256, RS384, RS512) and ED25519 (EdDSA) signatures
+- Support for ML-DSA (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`), RSA (`RS256`, `RS384`, `RS512`), and ED25519 (`EdDSA`)
 - Expiration time configuration
 - Supports standard JWT claims
 - Command-line flags for automation
@@ -26,7 +28,7 @@ make signtool
 ## Usage
 
 ```bash
-# Interactively generate keys and sign a token
+# Interactively generate keys and sign a token (defaults to ML-DSA-87)
 ./signtool
 
 # Use an existing key to sign a new token interactively
@@ -38,18 +40,21 @@ make signtool
 # Sign a token with a new ED25519 key that will be generated interactively
 ./signtool -alg EdDSA -exp 24h
 
-# Sign a token unattended with an existing key
-./signtool -key /path/to/private.key -alg EdDSA -exp 24h -iss admin@example.com -sub user@example.com -u
+# Sign a token unattended with an existing key (alg inferred from key when omitted)
+./signtool -key /path/to/private.key -exp 24h -iss admin@example.com -sub user@example.com -u
+
+# Generate ML-DSA-87 keys and sign unattended
+./signtool -key ./keys/private.pem -exp 24h -iss admin@example.com -sub user@example.com -u
 ```
 
 ### Command Line Flags
 
 - `-key`: Path to private key file (optional, will generate new key if not provided)
-- `-alg`: Signing algorithm (RS256, RS384, RS512, EdDSA)
+- `-alg`: Signing algorithm (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, `RS256`, `RS384`, `RS512`, `EdDSA`). Default: `ML-DSA-87`
 - `-exp`: Token expiration (e.g., 15m, 2h, 24h)
 - `-iss`: Issuer (iss) claim
 - `-sub`: Subject (sub) claim
-- `-u`: Run unattended. All other flags are required.
+- `-u`: Run unattended. `-exp`, `-iss`, and `-sub` are required.
 
 ## Key Generation
 
@@ -63,15 +68,18 @@ The tool provides an interactive key generation process when:
 1. **Key Type Selection**
 ```
    Available key types:
-   1. RSA    (Supports RS256, RS384, RS512)
-   2. ED25519 (Supports EdDSA)
+   1. ML-DSA  (Supports ML-DSA-44, ML-DSA-65, ML-DSA-87) [default]
+   2. RSA     (Supports RS256, RS384, RS512)
+   3. ED25519 (Supports EdDSA)
 ```
 
 2. **Key Parameters**
+   - For ML-DSA:
+     - Prompt for parameter set (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`)
+     - Skipped when `-alg` already selects one; unattended defaults to `ML-DSA-87`
    - For RSA:
      - Minimum size: 2048 bits
      - Maximum size: 8192 bits
-   
    - For ED25519:
      - No additional parameters needed (fixed key size)
 
@@ -92,11 +100,25 @@ The tool provides an interactive key generation process when:
    
    - If no:
      - Keeps keys in memory only
-     - Displays public key in PEM format for saving
-     - Private key is not displayed
+     - Displays public and private keys in PEM format for saving
      - Keys are discarded after token generation
 
 ### Key File Formats
+
+#### ML-DSA Keys
+- Private key: PKCS8 format
+```
+-----BEGIN PRIVATE KEY-----
+...
+-----END PRIVATE KEY-----
+```
+
+- Public key: PKIX format
+```
+-----BEGIN PUBLIC KEY-----
+...
+-----END PUBLIC KEY-----
+```
 
 #### RSA Keys
 - Private key: PKCS1 or PKCS8 format
@@ -146,6 +168,6 @@ After key generation/selection, the tool will prompt for JWT claims if not alrea
 
 Generate a token and use it with pig:
 ```bash
-# Using existing key
-./pig -c server:8080 -T "$(./signtool -key private.pem -alg RS256 -exp 24h -iss admin@pig -sub user@pig)"
+# Default ML-DSA-87
+./pig -c server:8080 -T "$(./signtool -key private.pem -exp 24h -iss admin@pig -sub user@pig -u)"
 ```
