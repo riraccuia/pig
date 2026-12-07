@@ -15,22 +15,70 @@
 package certificate
 
 import (
+	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"fmt"
 	"math"
 	"math/big"
 	"time"
 )
 
+var (
+	DefaultKeyType = KeyTypeMLDSA
+	RSAKeySize     = 3072
+	MLDSAKeyParams = mldsa.MLDSA87()
+)
+
+type KeyType string
+
+const (
+	KeyTypeRSA   KeyType = "rsa"
+	KeyTypeMLDSA KeyType = "mldsa"
+)
+
+type PrivateKey interface {
+	Public() crypto.PublicKey
+	Equal(x crypto.PrivateKey) bool
+}
+
 func GenerateCertificate() (*tls.Certificate, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	return generateCertificate(DefaultKeyType)
+}
+
+func generateCertificate(keyType KeyType) (*tls.Certificate, error) {
+	switch keyType {
+	case KeyTypeRSA:
+		return GenerateRSACertificate()
+	case KeyTypeMLDSA:
+		return GenerateMLDSACertificate()
+	}
+	return nil, fmt.Errorf("invalid key type: %s", keyType)
+}
+
+func GenerateRSACertificate() (*tls.Certificate, error) {
+	priv, err := rsa.GenerateKey(rand.Reader, RSAKeySize)
 	if err != nil {
 		return nil, err
 	}
 
+	return GenerateCertificateWithPrivateKey(priv)
+}
+
+func GenerateMLDSACertificate() (*tls.Certificate, error) {
+	priv, err := mldsa.GenerateKey(MLDSAKeyParams)
+	if err != nil {
+		return nil, err
+	}
+
+	return GenerateCertificateWithPrivateKey(priv)
+}
+
+func GenerateCertificateWithPrivateKey(key PrivateKey) (*tls.Certificate, error) {
 	// generate a random serial number
 	serialNumber, err := rand.Int(rand.Reader, big.NewInt(math.MaxInt64))
 	if err != nil {
@@ -40,7 +88,7 @@ func GenerateCertificate() (*tls.Certificate, error) {
 	template := x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
-			Organization: []string{"Test Co"},
+			Organization: []string{"Pig"},
 		},
 		NotBefore:             time.Now(),
 		NotAfter:              time.Now().Add(time.Hour),
@@ -49,14 +97,14 @@ func GenerateCertificate() (*tls.Certificate, error) {
 		BasicConstraintsValid: true,
 	}
 
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, key.Public(), key)
 	if err != nil {
 		return nil, err
 	}
 
 	return &tls.Certificate{
 		Certificate: [][]byte{derBytes},
-		PrivateKey:  priv,
+		PrivateKey:  key,
 	}, nil
 }
 

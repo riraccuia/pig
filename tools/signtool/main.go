@@ -17,6 +17,7 @@ package main
 import (
 	"bufio"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -45,12 +46,13 @@ var (
 const (
 	helpText = `Usage: signtool [options]
 
-This tool generates JWT tokens signed with either RSA or ED25519 keys.
-Supported algorithms: RS256, RS384, RS512, EdDSA
+This tool generates JWT tokens signed with ML-DSA, RSA, or ED25519 keys.
+Supported algorithms: ML-DSA-44, ML-DSA-65, ML-DSA-87 (default), RS256, RS384, RS512, EdDSA
 
 If no private key is provided, it will help you generate a new key pair.
+If -alg is omitted, ML-DSA-87 is used (or inferred from an existing key).
 
-Runs interactively unless the -u flag is provided, in which case all other flags are required.
+Runs interactively unless the -u flag is provided, in which case -exp, -iss, and -sub are required.
 
 Expiration format examples:
   15m  - 15 minutes
@@ -61,19 +63,23 @@ Expiration format examples:
 Options:
 `
 
-	minRSAKeySize = 2048
-	maxRSAKeySize = 8192
+	minRSAKeySize    = 2048
+	maxRSAKeySize    = 8192
+	defaultAlgorithm = "ML-DSA-44"
 )
 
 type keyType int
 
 const (
-	keyTypeRSA keyType = iota
+	keyTypeMLDSA keyType = iota
+	keyTypeRSA
 	keyTypeED25519
 )
 
 func (kt keyType) String() string {
 	switch kt {
+	case keyTypeMLDSA:
+		return "ML-DSA"
 	case keyTypeRSA:
 		return "RSA"
 	case keyTypeED25519:
@@ -85,11 +91,11 @@ func (kt keyType) String() string {
 
 func init() {
 	flag.StringVar(&keyFile, "key", "", "Path to private key file (will be generated if it doesn't exist)")
-	flag.StringVar(&algorithm, "alg", "", "Signing algorithm (RS256, RS384, RS512, EdDSA)")
+	flag.StringVar(&algorithm, "alg", "", "Signing algorithm (ML-DSA-44, ML-DSA-65, ML-DSA-87, RS256, RS384, RS512, EdDSA). Default: ML-DSA-87")
 	flag.StringVar(&expiration, "exp", "", "Token expiration (e.g., 15m, 2h, 24h)")
 	flag.StringVar(&issuer, "iss", "", "Issuer (iss) claim")
 	flag.StringVar(&subject, "sub", "", "Subject (sub) claim")
-	flag.BoolVar(&unattended, "u", false, "Run unattended. All other flags are required.")
+	flag.BoolVar(&unattended, "u", false, "Run unattended. -exp, -iss, and -sub are required.")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "%s", helpText)
 		flag.PrintDefaults()
@@ -176,20 +182,55 @@ func promptForExpiration() time.Duration {
 	}
 }
 
-func promptForAlgorithm() string {
-	validAlgs := map[string]bool{
-		"RS256": true,
-		"RS384": true,
-		"RS512": true,
-		"EdDSA": true,
+func validAlgorithms() map[string]bool {
+	return map[string]bool{
+		"ML-DSA-44": true,
+		"ML-DSA-65": true,
+		"ML-DSA-87": true,
+		"RS256":     true,
+		"RS384":     true,
+		"RS512":     true,
+		"EdDSA":     true,
 	}
+}
 
+func promptForAlgorithm() string {
+	validAlgs := validAlgorithms()
 	for {
-		alg := readLine("Enter signing algorithm (RS256, RS384, RS512, EdDSA): ")
+		alg := readLine(fmt.Sprintf("Enter signing algorithm (ML-DSA-44, ML-DSA-65, ML-DSA-87, RS256, RS384, RS512, EdDSA) [%s]: ", defaultAlgorithm))
+		if alg == "" {
+			return defaultAlgorithm
+		}
 		if validAlgs[alg] {
 			return alg
 		}
 		fmt.Fprintln(os.Stderr, "Error: invalid algorithm")
+	}
+}
+
+func algorithmForKey(key any) (string, error) {
+	switch k := key.(type) {
+	case *mldsa.PrivateKey:
+		return k.PublicKey().Parameters().String(), nil
+	case *rsa.PrivateKey:
+		return "", fmt.Errorf("RSA key requires an explicit algorithm (RS256, RS384, or RS512)")
+	case ed25519.PrivateKey:
+		return "EdDSA", nil
+	default:
+		return "", fmt.Errorf("unsupported key type: %T", key)
+	}
+}
+
+func mldsaParamsForAlgorithm(alg string) (mldsa.Parameters, error) {
+	switch alg {
+	case "ML-DSA-44":
+		return mldsa.MLDSA44(), nil
+	case "ML-DSA-65":
+		return mldsa.MLDSA65(), nil
+	case "ML-DSA-87":
+		return mldsa.MLDSA87(), nil
+	default:
+		return mldsa.Parameters{}, fmt.Errorf("not an ML-DSA algorithm: %s", alg)
 	}
 }
 
@@ -222,6 +263,26 @@ func loadPrivateKey(path string) (any, error) {
 
 func getSigningMethod(alg string, key any) (jwt.SigningMethod, error) {
 	switch alg {
+	case "ML-DSA-44", "ML-DSA-65", "ML-DSA-87":
+		priv, ok := key.(*mldsa.PrivateKey)
+		if !ok {
+			return nil, fmt.Errorf("key type does not match algorithm %s", alg)
+		}
+		params, err := mldsaParamsForAlgorithm(alg)
+		if err != nil {
+			return nil, err
+		}
+		if priv.PublicKey().Parameters() != params {
+			return nil, fmt.Errorf("ML-DSA key parameters do not match algorithm %s", alg)
+		}
+		switch alg {
+		case "ML-DSA-44":
+			return jwt.SigningMethodMLDSA44, nil
+		case "ML-DSA-65":
+			return jwt.SigningMethodMLDSA65, nil
+		default:
+			return jwt.SigningMethodMLDSA87, nil
+		}
 	case "RS256":
 		if _, ok := key.(*rsa.PrivateKey); !ok {
 			return nil, fmt.Errorf("key type does not match algorithm RS256")
@@ -326,6 +387,8 @@ func generateToken(key any, method jwt.SigningMethod, params *tokenParams) (stri
 
 func keyTypeForAlgorithm(alg string) (keyType, error) {
 	switch alg {
+	case "ML-DSA-44", "ML-DSA-65", "ML-DSA-87":
+		return keyTypeMLDSA, nil
 	case "RS256", "RS384", "RS512":
 		return keyTypeRSA, nil
 	case "EdDSA":
@@ -342,21 +405,31 @@ func promptForKeyType() keyType {
 			return kt
 		}
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		if unattended {
+			os.Exit(1)
+		}
+	}
+
+	if unattended {
+		return keyTypeMLDSA
 	}
 
 	fmt.Fprintln(os.Stderr, "\nAvailable key types:")
-	fmt.Fprintln(os.Stderr, "1. RSA    (Supports RS256, RS384, RS512)")
-	fmt.Fprintln(os.Stderr, "2. ED25519 (Supports EdDSA)")
+	fmt.Fprintln(os.Stderr, "1. ML-DSA  (Supports ML-DSA-44, ML-DSA-65, ML-DSA-87) [default]")
+	fmt.Fprintln(os.Stderr, "2. RSA     (Supports RS256, RS384, RS512)")
+	fmt.Fprintln(os.Stderr, "3. ED25519 (Supports EdDSA)")
 
 	for {
-		choice := readLine("\nSelect key type (1-2): ")
+		choice := readLine("\nSelect key type (1-3) [1]: ")
 		switch choice {
-		case "1":
-			return keyTypeRSA
+		case "", "1":
+			return keyTypeMLDSA
 		case "2":
+			return keyTypeRSA
+		case "3":
 			return keyTypeED25519
 		default:
-			fmt.Fprintln(os.Stderr, "Invalid choice. Please select 1 or 2.")
+			fmt.Fprintln(os.Stderr, "Invalid choice. Please select 1, 2, or 3.")
 		}
 	}
 }
@@ -370,6 +443,28 @@ func promptForRSAKeySize() int {
 			continue
 		}
 		return size
+	}
+}
+
+func promptForMLDSAAlgorithm() string {
+	if algorithm != "" {
+		if _, err := mldsaParamsForAlgorithm(algorithm); err == nil {
+			return algorithm
+		}
+	}
+	if unattended {
+		return defaultAlgorithm
+	}
+
+	for {
+		alg := readLine(fmt.Sprintf("Enter ML-DSA parameter set (ML-DSA-44, ML-DSA-65, ML-DSA-87) [%s]: ", defaultAlgorithm))
+		if alg == "" {
+			return defaultAlgorithm
+		}
+		if _, err := mldsaParamsForAlgorithm(alg); err == nil {
+			return alg
+		}
+		fmt.Fprintln(os.Stderr, "Invalid parameter set. Must be ML-DSA-44, ML-DSA-65, or ML-DSA-87.")
 	}
 }
 
@@ -409,8 +504,15 @@ func promptForKeyPath() string {
 	}
 }
 
-func generateKeyPair(kt keyType, rsaKeySize int) (any, any, error) {
+func generateKeyPair(kt keyType, rsaKeySize int, mldsaParams mldsa.Parameters) (any, any, error) {
 	switch kt {
+	case keyTypeMLDSA:
+		privateKey, err := mldsa.GenerateKey(mldsaParams)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to generate ML-DSA key: %w", err)
+		}
+		return privateKey, privateKey.PublicKey(), nil
+
 	case keyTypeRSA:
 		privateKey, err := rsa.GenerateKey(rand.Reader, rsaKeySize)
 		if err != nil {
@@ -431,62 +533,22 @@ func generateKeyPair(kt keyType, rsaKeySize int) (any, any, error) {
 }
 
 func saveKeyPair(privateKey, publicKey any, privatePath string) error {
-	// Derive public key path
 	dir, _ := filepath.Split(privatePath)
 	publicPath := filepath.Join(dir, "public.pem")
 
-	// Encode and save private key
-	var privateBlock *pem.Block
-	switch k := privateKey.(type) {
-	case *rsa.PrivateKey:
-		privateBlock = &pem.Block{
-			Type:  "RSA PRIVATE KEY",
-			Bytes: x509.MarshalPKCS1PrivateKey(k),
-		}
-	case ed25519.PrivateKey:
-		var err error
-		privateBytes, err := x509.MarshalPKCS8PrivateKey(k)
-		if err != nil {
-			return fmt.Errorf("failed to marshal ED25519 private key: %w", err)
-		}
-		privateBlock = &pem.Block{
-			Type:  "PRIVATE KEY",
-			Bytes: privateBytes,
-		}
-	default:
-		return fmt.Errorf("unsupported private key type: %T", privateKey)
+	privPEM, err := encodeKeyToPEM(privateKey)
+	if err != nil {
+		return err
 	}
-
-	if err := os.WriteFile(privatePath, pem.EncodeToMemory(privateBlock), 0600); err != nil {
+	if err := os.WriteFile(privatePath, privPEM, 0600); err != nil {
 		return fmt.Errorf("failed to save private key: %w", err)
 	}
 
-	// Encode and save public key
-	var publicBlock *pem.Block
-	switch k := publicKey.(type) {
-	case *rsa.PublicKey:
-		publicBytes, err := x509.MarshalPKIXPublicKey(k)
-		if err != nil {
-			return fmt.Errorf("failed to marshal RSA public key: %w", err)
-		}
-		publicBlock = &pem.Block{
-			Type:  "PUBLIC KEY",
-			Bytes: publicBytes,
-		}
-	case ed25519.PublicKey:
-		publicBytes, err := x509.MarshalPKIXPublicKey(k)
-		if err != nil {
-			return fmt.Errorf("failed to marshal ED25519 public key: %w", err)
-		}
-		publicBlock = &pem.Block{
-			Type:  "PUBLIC KEY",
-			Bytes: publicBytes,
-		}
-	default:
-		return fmt.Errorf("unsupported public key type: %T", publicKey)
+	pubPEM, err := encodeKeyToPEM(publicKey)
+	if err != nil {
+		return err
 	}
-
-	if err := os.WriteFile(publicPath, pem.EncodeToMemory(publicBlock), 0644); err != nil {
+	if err := os.WriteFile(publicPath, pubPEM, 0644); err != nil {
 		return fmt.Errorf("failed to save public key: %w", err)
 	}
 
@@ -509,60 +571,36 @@ func promptForKeyStorage() bool {
 }
 
 func encodeKeyToPEM(key any) ([]byte, error) {
-	var block *pem.Block
+	var (
+		der []byte
+		typ string
+		err error
+	)
 
 	switch k := key.(type) {
-	case *rsa.PublicKey:
-		publicBytes, err := x509.MarshalPKIXPublicKey(k)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal RSA public key: %w", err)
-		}
-		block = &pem.Block{
-			Type:  "PUBLIC KEY",
-			Bytes: publicBytes,
-		}
-	case ed25519.PublicKey:
-		publicBytes, err := x509.MarshalPKIXPublicKey(k)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal ED25519 public key: %w", err)
-		}
-		block = &pem.Block{
-			Type:  "PUBLIC KEY",
-			Bytes: publicBytes,
-		}
-	case *rsa.PrivateKey:
-		// Try PKCS8 first, fall back to PKCS1 if that fails
-		privateBytes, err := x509.MarshalPKCS8PrivateKey(k)
-		if err != nil {
-			// Fall back to PKCS1 for RSA keys
-			privateBytes = x509.MarshalPKCS1PrivateKey(k)
-		}
-		block = &pem.Block{
-			Type:  "PRIVATE KEY",
-			Bytes: privateBytes,
-		}
-	case ed25519.PrivateKey:
-		privateBytes, err := x509.MarshalPKCS8PrivateKey(k)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal ED25519 private key: %w", err)
-		}
-		block = &pem.Block{
-			Type:  "PRIVATE KEY",
-			Bytes: privateBytes,
-		}
+	case *mldsa.PublicKey, *rsa.PublicKey, ed25519.PublicKey:
+		der, err = x509.MarshalPKIXPublicKey(k)
+		typ = "PUBLIC KEY"
+	case *mldsa.PrivateKey, *rsa.PrivateKey, ed25519.PrivateKey:
+		der, err = x509.MarshalPKCS8PrivateKey(k)
+		typ = "PRIVATE KEY"
 	default:
 		return nil, fmt.Errorf("unsupported key type: %T", key)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal %T: %w", key, err)
+	}
 
-	return pem.EncodeToMemory(block), nil
+	return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}), nil
 }
 
 func getOrGenerateKey(keyPath string) (any, any, error) {
 	// Try to load existing key if path is provided
 	if keyPath != "" {
 		if key, err := loadPrivateKey(keyPath); err == nil {
-			// Extract public key for RSA
 			switch k := key.(type) {
+			case *mldsa.PrivateKey:
+				return key, k.PublicKey(), nil
 			case *rsa.PrivateKey:
 				return key, &k.PublicKey, nil
 			case ed25519.PrivateKey:
@@ -576,34 +614,51 @@ func getOrGenerateKey(keyPath string) (any, any, error) {
 	// Key doesn't exist or wasn't specified, prompt for generation
 	fmt.Fprintln(os.Stderr, "\nNo valid private key found. Let's generate a new key pair.")
 
-	// Get key type
 	kt := promptForKeyType()
 
-	// Get key size for RSA
 	var rsaKeySize int
 	if kt == keyTypeRSA {
+		if unattended {
+			return nil, nil, fmt.Errorf("RSA key generation requires interactive key size selection, or provide an existing -key")
+		}
 		rsaKeySize = promptForRSAKeySize()
 	}
 
-	// Generate key pair
-	privateKey, publicKey, err := generateKeyPair(kt, rsaKeySize)
+	mldsaParams := mldsa.MLDSA87()
+	if kt == keyTypeMLDSA {
+		alg := promptForMLDSAAlgorithm()
+		params, err := mldsaParamsForAlgorithm(alg)
+		if err != nil {
+			return nil, nil, err
+		}
+		mldsaParams = params
+		algorithm = alg
+	}
+
+	privateKey, publicKey, err := generateKeyPair(kt, rsaKeySize, mldsaParams)
 	if err != nil {
 		return nil, nil, err
 	}
 
+	if unattended {
+		if keyPath == "" {
+			return nil, nil, fmt.Errorf("key path (-key) is required in unattended mode when generating a new key pair")
+		}
+		if err := saveKeyPair(privateKey, publicKey, keyPath); err != nil {
+			return nil, nil, err
+		}
+		return privateKey, publicKey, nil
+	}
+
 	// Ask if user wants to save the keys
 	if promptForKeyStorage() {
-		// Get save path if not provided
 		savePath := keyPath
 		if savePath == "" {
 			savePath = promptForKeyPath()
 		}
-
-		// Save keys
 		if err := saveKeyPair(privateKey, publicKey, savePath); err != nil {
 			return nil, nil, err
 		}
-
 		return privateKey, publicKey, nil
 	}
 
@@ -628,6 +683,24 @@ func getOrGenerateKey(keyPath string) (any, any, error) {
 	return privateKey, publicKey, nil
 }
 
+func resolveAlgorithm(key any) (string, error) {
+	if algorithm != "" {
+		if !validAlgorithms()[algorithm] {
+			return "", fmt.Errorf("unsupported algorithm: %s", algorithm)
+		}
+		return algorithm, nil
+	}
+
+	inferred, err := algorithmForKey(key)
+	if err == nil {
+		return inferred, nil
+	}
+	if unattended {
+		return "", fmt.Errorf("algorithm is required: %w", err)
+	}
+	return promptForAlgorithm(), nil
+}
+
 func main() {
 	flag.Parse()
 
@@ -638,13 +711,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	if unattended && algorithm == "" {
-		fmt.Fprintln(os.Stderr, "Error: algorithm is required")
+	algorithm, err = resolveAlgorithm(privateKey)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
-	}
-
-	if algorithm == "" {
-		algorithm = promptForAlgorithm()
 	}
 
 	method, err := getSigningMethod(algorithm, privateKey)

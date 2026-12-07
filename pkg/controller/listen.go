@@ -52,40 +52,30 @@ func (c *Controller) getServerListenFunc(tunnelInfo *TunnelInfo, mtu int) (func(
 		bindAdapter = cfg.BindAdapter
 	}
 
+	serverTLS, err := c.createServerTLSConfig(cfg, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create server TLS config: %w", err)
+	}
+
+	tlsConfig, err := serverTLS.ForProto(string(cfg.Proto))
+	if err != nil {
+		return nil, err
+	}
+
 	switch cfg.Proto {
 	case config.TransportQUIC:
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionListen, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create TLS config: %w", err)
-		}
 		return qt.GetServerListenFunc(logger, cfg, tlsConfig), nil
 	case config.TransportUDP:
 		return udp.GetServerListenFunc(logger, cfg), nil
 	case config.TransportTLS:
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionListen, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create TLS config: %w", err)
-		}
 		return trtls.GetServerListenFunc(logger, cfg, tlsConfig), nil
 	case config.TransportWS:
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionListen, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create TLS config: %w", err)
-		}
 		return ws.GetServerListenFunc(logger, cfg, tlsConfig), nil
 	case config.TransportICMP:
 		return icmp.GetServerListenFunc(logger, cfg, bindAdapter), nil
 	case config.TransportTLSICMP:
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionListen, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create TLS config: %w", err)
-		}
 		return tlsicmp.GetServerListenFunc(logger, cfg, tlsConfig, bindAdapter), nil
 	case config.TransportDTLS:
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionListen, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create TLS config: %w", err)
-		}
 		return dtls.GetServerListenFunc(logger, cfg, tlsConfig, mtu), nil
 	case config.TransportWG:
 		return wireguard.GetServerListenFunc(logger, cfg, mtu), nil

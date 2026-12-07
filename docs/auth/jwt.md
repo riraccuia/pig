@@ -7,7 +7,7 @@ The listener node verifies it against a public key.
 JWT tokens have a limited lifetime, which is set at generation time. 
 You can send a token to a friend that expires in 1 day and then forget about it: there is nothing to revoke.
 
-Pig supports the `RS256`, `RS384`, `RS512`, and `EdDSA` algorithms.
+Pig supports `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` (default from signtool), `RS256`, `RS384`, `RS512`, and `EdDSA`.
 It checks the signature and expiration but does not require any particular claims.
 
 ## What you need
@@ -32,7 +32,7 @@ Set `PIG_TOKEN` to the token string, then start the connect node.
 
 ```bash
 sudo su -
-export PIG_TOKEN=$(./signtool -key private.pem -alg EdDSA -exp 1d -iss admin@pig -sub user@pig -u)
+export PIG_TOKEN=$(./signtool -key private.pem -exp 1d -iss admin@pig -sub user@pig -u)
 ./pig -c -s -a x.x.x.x:443 -k -A jwt -R full
 ```
 

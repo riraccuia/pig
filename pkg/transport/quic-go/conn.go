@@ -43,13 +43,19 @@ func (c QuicConn) String() string {
 	}
 	quicVersion := quicState.Version.String()
 	gsoEnabled := quicState.GSO
-	return fmt.Sprintf("proto=%s | quic=%s,gso=%v | tls=%s,cipher=%s,curve=%s",
+	sigInfo := ""
+	if len(tlsState.PeerCertificates) > 0 {
+		leafCert := tlsState.PeerCertificates[0]
+		sigInfo = fmt.Sprintf(",sig_alg=%s", leafCert.SignatureAlgorithm)
+	}
+	return fmt.Sprintf("proto=%s | quic=%s,gso=%v | tls=%s,cipher=%s,curve=%s%s",
 		config.TransportQUIC,
 		quicVersion,
 		gsoEnabled,
 		tls.VersionName(tlsState.Version),
 		tls.CipherSuiteName(tlsState.CipherSuite),
 		tlsState.CurveID.String(),
+		sigInfo,
 	)
 }
 

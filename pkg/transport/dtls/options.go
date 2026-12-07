@@ -18,6 +18,8 @@ import (
 	"crypto/tls"
 
 	"github.com/pion/dtls/v4"
+	"github.com/pion/dtls/v4/pkg/crypto/elliptic"
+	"github.com/pion/dtls/v4/pkg/protocol"
 )
 
 // ConvertToDTLSServerOptions produces a slice of ServerOption suitable for dtls.ServerWithOptions
@@ -60,6 +62,9 @@ func ConvertToDTLSClientOptions(tlsCfg *tls.Config, mtu int) []dtls.ClientOption
 func convertToDTLSCommonOptions(tlsCfg *tls.Config, mtu int) []dtls.Option {
 	var opts []dtls.Option
 
+	if tlsCfg.MinVersion == tls.VersionTLS13 {
+		opts = append(opts, dtls.WithMinVersion(protocol.Version1_3))
+	}
 	if len(tlsCfg.Certificates) > 0 {
 		opts = append(opts, dtls.WithCertificates(tlsCfg.Certificates...))
 	}
@@ -71,6 +76,17 @@ func convertToDTLSCommonOptions(tlsCfg *tls.Config, mtu int) []dtls.Option {
 	}
 	if len(tlsCfg.NextProtos) > 0 {
 		opts = append(opts, dtls.WithSupportedProtocols(tlsCfg.NextProtos...))
+	}
+	if len(tlsCfg.CurvePreferences) > 0 {
+		availableCurves := elliptic.Curves()
+		for _, curveID := range tlsCfg.CurvePreferences {
+			curve := elliptic.Curve(curveID)
+			implemented, ok := availableCurves[curve]
+			if !ok || !implemented {
+				continue
+			}
+			opts = append(opts, dtls.WithEllipticCurves(curve))
+		}
 	}
 
 	opts = append(opts, dtls.WithMTU(mtu))
