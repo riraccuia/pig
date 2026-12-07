@@ -41,7 +41,7 @@ func (c *Controller) getICEDialFunc(tunnelInfo *TunnelInfo, mtu int) (func(ctx c
 	cfg := tunnelInfo.Tunnel.Config()
 	logger := tunnelInfo.Logger
 
-	tlsConfig, err := c.createTLSConfig(config.TunnelDirectionConnect, cfg)
+	tlsConfig, err := c.createClientTLSConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create TLS config: %w", err)
 	}

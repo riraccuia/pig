@@ -8,7 +8,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/eclipse/paho.mqtt.golang v1.5.1
 	github.com/elazarl/goproxy v1.9.4
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.1-0.20261204065531-fbcecfe98dc2
 	github.com/lestrrat-go/jwx/v4 v4.5.0
 	github.com/pion/dtls/v4 v4.0.2
 	github.com/pion/transport/v5 v5.1.5

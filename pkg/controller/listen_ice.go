@@ -16,7 +16,6 @@ package controller
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -47,6 +46,11 @@ func (c *Controller) getICEListenFunc(tunnelInfo *TunnelInfo, mtu int) (func(ctx
 		listenPort = uint16(rand.Intn(65535-1024) + 1024)
 	}
 
+	serverTLS, err := c.createServerTLSConfig(cfg, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create server TLS config: %w", err)
+	}
+
 	sigOpts := signaling.GetOptions(logger, cfg.ICE)
 	sigOpts.Dialer = c.bypassDialer
 
@@ -60,30 +64,25 @@ func (c *Controller) getICEListenFunc(tunnelInfo *TunnelInfo, mtu int) (func(ctx
 		if err != nil {
 			return nil, fmt.Errorf("failed to get listen paths: %w", err)
 		}
-		tlsConfig, err := c.createTLSConfig(config.TunnelDirectionListen, cfg)
-		if err != nil {
-			c.logger.Errorf("failed to create TLS config: %v", err)
-			return nil, err
-		}
 		iceListener := ice.NewListener(ctx, nil)
-		go c.receiveICEServerConnectPaths(ctx, tunnelInfo, mtu, tlsConfig, offerPathsChan, iceListener)
+		go c.receiveICEServerConnectPaths(ctx, tunnelInfo, mtu, serverTLS, offerPathsChan, iceListener)
 		return iceListener, nil
 	}, nil
 }
 
-func (c *Controller) receiveICEServerConnectPaths(ctx context.Context, tunnelInfo *TunnelInfo, mtu int, tlsConfig *tls.Config, offerPathsChan <-chan *ice.OfferPaths, pigListener *ice.Listener) {
+func (c *Controller) receiveICEServerConnectPaths(ctx context.Context, tunnelInfo *TunnelInfo, mtu int, serverTLS *serverTLSConfig, offerPathsChan <-chan *ice.OfferPaths, pigListener *ice.Listener) {
 	for {
 		select {
 		case <-ctx.Done():
 			c.logger.Errorf("Aborting listen paths processor: %v", ctx.Err())
 			return
 		case offerPaths := <-offerPathsChan:
-			go c.processICEServerConnectPaths(ctx, tunnelInfo, mtu, tlsConfig, offerPaths, pigListener)
+			go c.processICEServerConnectPaths(ctx, tunnelInfo, mtu, serverTLS, offerPaths, pigListener)
 		}
 	}
 }
 
-func (c *Controller) processICEServerConnectPaths(ctx context.Context, tunnelInfo *TunnelInfo, mtu int, tlsConfig *tls.Config, offerPaths *ice.OfferPaths, pigListener *ice.Listener) {
+func (c *Controller) processICEServerConnectPaths(ctx context.Context, tunnelInfo *TunnelInfo, mtu int, serverTLS *serverTLSConfig, offerPaths *ice.OfferPaths, pigListener *ice.Listener) {
 	var (
 		cfg          = tunnelInfo.Tunnel.Config()
 		nominatedPtr atomic.Pointer[ice.ConnectPath]
@@ -124,6 +123,13 @@ func (c *Controller) processICEServerConnectPaths(ctx context.Context, tunnelInf
 
 	logger.Infof("ICE candidate nominated: %s", selectedPath.String())
 
+	tlsConfig, err := serverTLS.ForProto(selectedPath.Protocol.Protocol)
+	if err != nil {
+		logger.Errorf("Failed to get TLS config for %s: %v", selectedPath.String(), err)
+		selectedPath.CloseConn()
+		return
+	}
+
 	var l transport.Listener
 	switch selectedPath.Protocol.Protocol {
 	case string(config.TransportQUIC):
@@ -141,6 +147,7 @@ func (c *Controller) processICEServerConnectPaths(ctx context.Context, tunnelInf
 	}
 	if err != nil {
 		logger.Errorf("Failed to get listener for %s: %v", selectedPath.String(), err)
+		selectedPath.CloseConn()
 		return
 	}
 	logger.Infof("ICE completed | %s", selectedPath.String())
