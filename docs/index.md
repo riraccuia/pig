@@ -13,6 +13,7 @@ Table of contents for pig user documentation. New guides are added here by topic
 - [Windows](installation/windows.md)
 - [macOS](installation/macos.md)
 - [Linux](installation/linux.md)
+- [FreeBSD](installation/freebsd.md)
 
 ## Deploy
 

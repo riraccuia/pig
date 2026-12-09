@@ -7,3 +7,4 @@ Choose your operating system:
 - [Windows](windows.md)
 - [macOS](macos.md)
 - [Linux](linux.md)
+- [FreeBSD](freebsd.md)
