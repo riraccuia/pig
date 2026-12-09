@@ -238,8 +238,17 @@ func (c *Client) cancelAndSignalEvent(cancel context.CancelFunc, event *EventCon
 	c.drainQueues()
 }
 
-// PeerAddr returns the remote address when connected, or nil otherwise.
-func (c *Client) PeerAddr() net.Addr {
+// LocalAddr returns the local address when connected, or nil otherwise.
+func (c *Client) LocalAddr() net.Addr {
+	conn := c.conn
+	if conn == nil || c.State() != StateConnected {
+		return nil
+	}
+	return conn.LocalAddr()
+}
+
+// RemoteAddr returns the remote address when connected, or nil otherwise.
+func (c *Client) RemoteAddr() net.Addr {
 	if c.State() != StateConnected {
 		return nil
 	}

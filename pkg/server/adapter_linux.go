@@ -118,14 +118,8 @@ func (s *Server) readFromTunQueue(ctx context.Context, q io.Reader) {
 
 func (s *Server) processInboundQueue(q io.Writer, pq *queue.FIFO[network.IPPacket]) {
 	for {
-		pkts, empty, closed := pq.TryPopAll()
-		if empty && closed {
-			return
-		}
-		if empty {
-			pkts = pq.PopAll()
-		}
-		if pkts == nil {
+		pkts, closed := pq.PopAll()
+		if len(pkts) == 0 && closed {
 			return
 		}
 		for _, pkt := range pkts {

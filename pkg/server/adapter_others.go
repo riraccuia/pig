@@ -88,14 +88,8 @@ func (s *Server) getInboundPktQueue() *queue.FIFO[network.IPPacket] {
 
 func (s *Server) processInboundQueue(q io.Writer, pq *queue.FIFO[network.IPPacket]) {
 	for {
-		pkts, empty, closed := pq.TryPopAll()
-		if empty && closed {
-			return
-		}
-		if empty {
-			pkts = pq.PopAll()
-		}
-		if pkts == nil {
+		pkts, closed := pq.PopAll()
+		if len(pkts) == 0 && closed {
 			return
 		}
 		for _, pkt := range pkts {
@@ -116,14 +110,8 @@ func (s *Server) processInboundQueue(q io.Writer, pq *queue.FIFO[network.IPPacke
 
 func (s *Server) processOutbound(ctx context.Context) {
 	for {
-		pkts, empty, closed := s.outbound.TryPopAll()
-		if empty && closed {
-			return
-		}
-		if empty {
-			pkts = s.outbound.PopAll()
-		}
-		if pkts == nil {
+		pkts, closed := s.outbound.PopAll()
+		if len(pkts) == 0 && closed {
 			return
 		}
 		for _, pkt := range pkts {

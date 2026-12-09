@@ -19,7 +19,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"net/netip"
 	"slices"
@@ -41,7 +40,7 @@ var (
 	DefaultWredWF        = 9.0
 	DefaultWredDP        = 0.1
 	DefaultWredThresh    = 0.5
-	DefaultWredMinThresh = math.Round(DefaultWredThresh*0.5*100) / 100 // half of the max threshold
+	DefaultWredMinThresh = 0.25
 
 	DefaultICEBrokerAddress = "ssl://broker.hivemq.com:8883"
 	DefaultICEProtocol      = TransportWS

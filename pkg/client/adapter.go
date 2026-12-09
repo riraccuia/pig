@@ -80,14 +80,8 @@ func (c *Client) writeToAdapter() {
 		return
 	}
 	for {
-		pkts, empty, closed := c.inbound.TryPopAll()
-		if empty && closed {
-			return
-		}
-		if empty {
-			pkts = c.inbound.PopAll()
-		}
-		if pkts == nil {
+		pkts, closed := c.inbound.PopAll()
+		if len(pkts) == 0 && closed {
 			return
 		}
 		for _, pkt := range pkts {
@@ -147,14 +141,8 @@ func (c *Client) writeToAdapterInQueue() {
 		return
 	}
 	for {
-		pkts, empty, closed := c.inbound.TryPopAll()
-		if empty && closed {
-			return
-		}
-		if empty {
-			pkts = c.inbound.PopAll()
-		}
-		if pkts == nil {
+		pkts, closed := c.inbound.PopAll()
+		if len(pkts) == 0 && closed {
 			return
 		}
 		for _, pkt := range pkts {

@@ -27,6 +27,7 @@ var (
 	ErrClosed      = errors.New("closed")
 )
 
+// FIFO supports MPSC (Multiple Producer Single Consumer) and SPMC (Single Producer Single Consumer) operations.
 type FIFO[T any] struct {
 	sync.Mutex
 	rcond   *sync.Cond
@@ -41,6 +42,9 @@ type FIFO[T any] struct {
 }
 
 func NewFIFO[T any](length int) *FIFO[T] {
+	if !IsPowerOfTwo(length) {
+		length = getNearestPowerOfTwo(length)
+	}
 	f := &FIFO[T]{
 		queue:   make([]T, length),
 		length:  length,
@@ -87,7 +91,7 @@ func (f *FIFO[T]) push(item T) error {
 		}
 	}
 	f.queue[f.wCursor] = item
-	f.wCursor = (f.wCursor + 1) % f.length
+	f.wCursor = f.wrapIndex(f.wCursor + 1)
 	prevElems := f.elems
 	f.elems++
 	if prevElems > 0 {
@@ -97,28 +101,28 @@ func (f *FIFO[T]) push(item T) error {
 	return nil
 }
 
-func (f *FIFO[T]) Pop() T {
+func (f *FIFO[T]) Pop() (val T, closed bool) {
 	f.Lock()
-	val := f.pop()
+	val, closed = f.pop()
 	f.Unlock()
-	return val
+	return val, closed
 }
 
-func (f *FIFO[T]) PopAll() []T {
+func (f *FIFO[T]) PopAll() (vals []T, closed bool) {
 	f.Lock()
-	val := f.popAll()
+	vals, closed = f.popAll()
 	f.Unlock()
-	return val
+	return vals, closed
 }
 
 func (f *FIFO[T]) TryPop() (val T, empty bool, closed bool) {
 	f.Lock()
-	closed = f.closed
 	if f.elems == 0 {
+		closed = f.closed
 		f.Unlock()
 		return zero[T](), true, closed
 	}
-	val = f.pop()
+	val, closed = f.pop()
 	elems := f.elems
 	f.Unlock()
 	return val, elems == 0, closed
@@ -126,38 +130,38 @@ func (f *FIFO[T]) TryPop() (val T, empty bool, closed bool) {
 
 func (f *FIFO[T]) TryPopAll() (vals []T, empty bool, closed bool) {
 	f.Lock()
-	closed = f.closed
 	if f.elems == 0 {
+		closed = f.closed
 		f.Unlock()
 		return nil, true, closed
 	}
-	vals = f.popAll()
+	vals, closed = f.popAll()
 	f.Unlock()
 	return vals, len(vals) == 0, closed
 }
 
-func (f *FIFO[T]) pop() T {
+func (f *FIFO[T]) pop() (T, bool) {
 	for f.elems == 0 {
 		if f.closed {
-			return zero[T]()
+			return zero[T](), true
 		}
 		f.rcond.Wait()
 	}
 	item := f.queue[f.rCursor]
 	f.queue[f.rCursor] = zero[T]()
-	f.rCursor = (f.rCursor + 1) % f.length
+	f.rCursor = f.wrapIndex(f.rCursor + 1)
 	wasFull := f.elems == f.length
 	f.elems--
 	if wasFull {
 		f.wcond.Signal()
 	}
-	return item
+	return item, f.closed
 }
 
-func (f *FIFO[T]) popAll() []T {
+func (f *FIFO[T]) popAll() ([]T, bool) {
 	for f.elems == 0 {
 		if f.closed {
-			return nil
+			return nil, true
 		}
 		f.rcond.Wait()
 	}
@@ -167,13 +171,13 @@ func (f *FIFO[T]) popAll() []T {
 	for i := 0; i < n; i++ {
 		items[i] = f.queue[f.rCursor]
 		f.queue[f.rCursor] = zero[T]()
-		f.rCursor = (f.rCursor + 1) % f.length
+		f.rCursor = f.wrapIndex(f.rCursor + 1)
 	}
 	f.elems = 0
 	if wasFull {
 		f.wcond.Broadcast()
 	}
-	return items
+	return items, f.closed
 }
 
 func (f *FIFO[T]) Close() {
@@ -182,4 +186,8 @@ func (f *FIFO[T]) Close() {
 	f.Unlock()
 	f.rcond.Broadcast()
 	f.wcond.Broadcast()
+}
+
+func (f *FIFO[T]) wrapIndex(index int) int {
+	return index & (f.length - 1) // equivalent to index % f.length
 }

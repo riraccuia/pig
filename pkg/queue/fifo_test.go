@@ -39,12 +39,20 @@ func drainFIFO(t *testing.T, q *FIFO[int], how drainHow, n int) []int {
 	case drainPop:
 		out := make([]int, n)
 		for i := 0; i < n; i++ {
-			out[i] = q.Pop()
+			got, closed := q.Pop()
+			if closed {
+				t.Fatal("Pop: unexpected closed")
+			}
+			out[i] = got
 		}
 		return out
 
 	case drainPopAll:
-		return q.PopAll()
+		got, closed := q.PopAll()
+		if closed {
+			t.Fatal("PopAll: unexpected closed")
+		}
+		return got
 
 	case drainTryPop:
 		out := make([]int, 0, n)
@@ -131,11 +139,11 @@ func TestFIFORingWrapOrder(t *testing.T) {
 		},
 		{
 			name:          "wrap full cycle",
-			length:        3,
-			first:         []int{1, 2, 3},
-			popCount:      3,
-			second:        []int{4, 5, 6},
-			wantRemaining: []int{4, 5, 6},
+			length:        4,
+			first:         []int{1, 2, 3, 4},
+			popCount:      4,
+			second:        []int{5, 6, 7, 8},
+			wantRemaining: []int{5, 6, 7, 8},
 		},
 	}
 
@@ -149,7 +157,9 @@ func TestFIFORingWrapOrder(t *testing.T) {
 					}
 				}
 				for i := 0; i < tc.popCount; i++ {
-					_ = q.Pop()
+					if _, closed := q.Pop(); closed {
+						t.Fatal("Pop: unexpected closed")
+					}
 				}
 				for _, item := range tc.second {
 					if err := q.Push(item); err != nil {
@@ -195,8 +205,9 @@ func TestFIFOClose(t *testing.T) {
 	t.Run("Pop on empty closed returns zero", func(t *testing.T) {
 		q := NewFIFO[int](4)
 		q.Close()
-		if got := q.Pop(); got != 0 {
-			t.Fatalf("Pop = %d, want 0", got)
+		got, closed := q.Pop()
+		if got != 0 || !closed {
+			t.Fatalf("Pop = (%d, %v), want (0, true)", got, closed)
 		}
 	})
 
@@ -241,8 +252,8 @@ func TestFIFOPushUnblocksWhenNotFull(t *testing.T) {
 	}()
 
 	time.Sleep(20 * time.Millisecond)
-	if got := q.Pop(); got != 1 {
-		t.Fatalf("Pop = %d, want 1", got)
+	if got, closed := q.Pop(); got != 1 || closed {
+		t.Fatalf("Pop = (%d, %v), want (1, false)", got, closed)
 	}
 
 	select {
@@ -254,10 +265,12 @@ func TestFIFOPushUnblocksWhenNotFull(t *testing.T) {
 		t.Fatal("Push did not unblock after Pop")
 	}
 
-	got := []int{q.Pop(), q.Pop()}
+	a, aClosed := q.Pop()
+	b, bClosed := q.Pop()
+	got := []int{a, b}
 	want := []int{2, 3}
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	if aClosed || bClosed || !slices.Equal(got, want) {
+		t.Fatalf("got %v (closed=%v,%v), want %v", got, aClosed, bClosed, want)
 	}
 }
 
@@ -275,7 +288,9 @@ func TestFIFOPopAllWakesAllBlockedPushers(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond) // let pushers block on the full queue
 
-	_ = q.PopAll()
+	if _, closed := q.PopAll(); closed {
+		t.Fatal("PopAll: unexpected closed")
+	}
 	waitGroupTimeout(t, &wg, time.Second)
 }
 
@@ -332,9 +347,9 @@ func TestFIFOSPSCOrder(t *testing.T) {
 	}()
 
 	for i := 0; i < n; i++ {
-		got := q.Pop()
-		if got != i {
-			t.Fatalf("Pop = %d, want %d", got, i)
+		got, closed := q.Pop()
+		if closed || got != i {
+			t.Fatalf("Pop = (%d, %v), want (%d, false)", got, closed, i)
 		}
 	}
 	if err := <-errCh; err != nil {
