@@ -79,17 +79,23 @@ func (c *Client) writeToAdapter() {
 		c.writeToAdapterInQueue()
 		return
 	}
-	for pkt := range c.inbound {
-		totalLen := pkt.TotalLength()
-		_, err := c.adapter.Write(pkt.Bytes()[:totalLen])
-		c.bufferPool.PutBuffer(pkt.Bytes())
-		if err != nil {
-			c.logger.Errorf("failed to write to adapter: %v", err)
-			select {
-			case c.connError <- fmt.Errorf("failed to write to adapter: %w", err):
-			default:
-			}
+	for {
+		pkts, closed := c.inbound.PopAll()
+		if len(pkts) == 0 && closed {
 			return
+		}
+		for _, pkt := range pkts {
+			totalLen := pkt.TotalLength()
+			_, err := c.adapter.Write(pkt.Bytes()[:totalLen])
+			c.bufferPool.PutBuffer(pkt.Bytes())
+			if err != nil {
+				c.logger.Errorf("failed to write to adapter: %v", err)
+				select {
+				case c.connError <- fmt.Errorf("failed to write to adapter: %w", err):
+				default:
+				}
+				return
+			}
 		}
 	}
 }
@@ -134,12 +140,18 @@ func (c *Client) writeToAdapterInQueue() {
 	if err != nil {
 		return
 	}
-	for pkt := range c.inbound {
-		select {
-		case inQueue <- pkt:
-		default:
-			c.logger.Errorf("adapter inbound queue full, dropping packet")
-			c.bufferPool.PutBuffer(pkt.Bytes())
+	for {
+		pkts, closed := c.inbound.PopAll()
+		if len(pkts) == 0 && closed {
+			return
+		}
+		for _, pkt := range pkts {
+			select {
+			case inQueue <- pkt:
+			default:
+				c.logger.Errorf("adapter inbound queue full, dropping packet")
+				c.bufferPool.PutBuffer(pkt.Bytes())
+			}
 		}
 	}
 }

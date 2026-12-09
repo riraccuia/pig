@@ -18,9 +18,12 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 
 	"github.com/riraccuia/pig/pkg/common"
+	"github.com/riraccuia/pig/pkg/config"
 	"github.com/riraccuia/pig/pkg/network"
 	"github.com/riraccuia/pig/pkg/queue"
 )
@@ -35,6 +38,13 @@ func (s *Server) readFromAdapter(ctx context.Context) {
 		buffer := s.bufferPool.GetBuffer(bufferSize)
 		n, err := s.adapter.Read(buffer)
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = fmt.Errorf("adapter %s closed (%w)", s.adapter.Name(), err)
+			}
+			select {
+			case s.sigError <- err: // ← wakes Start()'s watcher → s.Close()
+			default:
+			}
 			s.bufferPool.PutBuffer(buffer)
 			return
 		}
@@ -47,31 +57,42 @@ func (s *Server) readFromAdapter(ctx context.Context) {
 			pkt = network.IPv6Packet(buffer[:n])
 		}
 
-		select {
+		err = s.outbound.Push(pkt)
+		if err != nil {
+			s.logger.Debugf("failed to push packet from adapter to outbound queue, dropping packet: %v", err)
+			s.bufferPool.PutBuffer(buffer)
+			continue
+		}
+		/*select {
 		case s.outbound <- pkt:
 		default:
 			s.logger.Debug("failed to push packet from adapter to outbound queue, dropping packet")
 			s.bufferPool.PutBuffer(buffer)
-		}
+		}*/
 	}
 }
 
-func (s *Server) processInbound(ctx context.Context) {
-	pq := make(common.PacketQueue, s.config.QueueSize)
+func (s *Server) processInbound() {
+	queueSize := s.config.QueueSize
+	if queueSize <= 0 {
+		queueSize = config.DefaultQueueSize
+	}
+	pq := queue.NewFIFO[network.IPPacket](queueSize)
 	s.inbound = append(s.inbound, pq)
-	s.processInboundQueue(ctx, s.adapter, pq)
+	s.inWg.Go(func() { s.processInboundQueue(s.adapter, pq) })
 }
 
-func (s *Server) getInboundPktQueue() common.PacketQueue {
+func (s *Server) getInboundPktQueue() *queue.FIFO[network.IPPacket] {
 	return s.inbound[0]
 }
 
-func (s *Server) processInboundQueue(ctx context.Context, q io.Writer, pq common.PacketQueue) {
+func (s *Server) processInboundQueue(q io.Writer, pq *queue.FIFO[network.IPPacket]) {
 	for {
-		select {
-		case <-ctx.Done():
+		pkts, closed := pq.PopAll()
+		if len(pkts) == 0 && closed {
 			return
-		case pkt := <-pq:
+		}
+		for _, pkt := range pkts {
 			totalLen := pkt.TotalLength()
 			if totalLen > 0 && totalLen <= len(pkt.Bytes()[:totalLen]) {
 				_, err := q.Write(pkt.Bytes()[:totalLen])
@@ -89,13 +110,11 @@ func (s *Server) processInboundQueue(ctx context.Context, q io.Writer, pq common
 
 func (s *Server) processOutbound(ctx context.Context) {
 	for {
-		select {
-		case <-ctx.Done():
+		pkts, closed := s.outbound.PopAll()
+		if len(pkts) == 0 && closed {
 			return
-		case pkt, ok := <-s.outbound:
-			if !ok {
-				return
-			}
+		}
+		for _, pkt := range pkts {
 			_client, ok := s.clients.Load(pkt.DestinationIP().String())
 			if !ok {
 				s.bufferPool.PutBuffer(pkt.Bytes())

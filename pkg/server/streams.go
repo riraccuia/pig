@@ -137,9 +137,9 @@ func (client *ClientTunnel) handleOutboundConn() {
 				client.logger.Error(err)
 				return
 			}
-			pkts = client.outbound.PopAll()
+			pkts, closed = client.outbound.PopAll()
 		}
-		if pkts == nil {
+		if len(pkts) == 0 && closed {
 			return
 		}
 		for _, pkt := range pkts {
@@ -153,14 +153,8 @@ func (client *ClientTunnel) handleOutboundConn() {
 
 func (client *ClientTunnel) handleOutboundStream() {
 	for {
-		pkts, empty, closed := client.outbound.TryPopAll()
-		if empty && closed {
-			return
-		}
-		if empty {
-			pkts = client.outbound.PopAll()
-		}
-		if pkts == nil {
+		pkts, closed := client.outbound.PopAll()
+		if len(pkts) == 0 && closed {
 			return
 		}
 

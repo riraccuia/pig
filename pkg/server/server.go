@@ -25,6 +25,8 @@ import (
 	"github.com/riraccuia/pig/pkg/adapter"
 	"github.com/riraccuia/pig/pkg/common"
 	"github.com/riraccuia/pig/pkg/config"
+	"github.com/riraccuia/pig/pkg/network"
+	"github.com/riraccuia/pig/pkg/queue"
 	"github.com/riraccuia/pig/pkg/transport"
 )
 
@@ -38,13 +40,13 @@ type Server struct {
 	sigError        chan error
 	ipPool, ipPool6 *IPPool
 	bufferPool      common.BufferPool
-	inbound         []common.PacketQueue
-	outbound        common.PacketQueue
+	inbound         []*queue.FIFO[network.IPPacket]
+	outbound        *queue.FIFO[network.IPPacket]
 	authenticator   common.Authenticator
 	_next_queue_id  atomic.Uint64
 	started, closed atomic.Bool
 	cancel          context.CancelFunc
-	wg              sync.WaitGroup
+	wg, outWg, inWg sync.WaitGroup
 	readerOnce      sync.Once // ensures that the adapter reader routine is started only once
 	acceptOnce      bool
 }
@@ -70,7 +72,7 @@ func NewWithAdapter(logger common.Logger, tunnelCfg *config.TunnelConfig, adapte
 		config:        tunnelCfg,
 		adapter:       adapter,
 		sigError:      make(chan error),
-		outbound:      make(common.PacketQueue, queueSize),
+		outbound:      queue.NewFIFO[network.IPPacket](queueSize),
 		bufferPool:    common.DefaultBufferPool,
 		authenticator: authenticator,
 		acceptOnce:    tunnelCfg.AcceptOnce,
@@ -104,8 +106,8 @@ func (s *Server) Start(ctx context.Context, listenFunc func(ctx context.Context)
 
 	// acceptClients will start the adapter reader routine as soon as the first client is accepted
 	s.wg.Go(func() { s.acceptClients(ctx) })
-	s.wg.Go(func() { s.processInbound(ctx) })
-	s.wg.Go(func() { s.processOutbound(ctx) })
+	s.processInbound() // creates inbound FIFOs synchronously, then starts writers on inWg
+	s.outWg.Go(func() { s.processOutbound(ctx) })
 
 	go func() {
 		select {
@@ -180,6 +182,11 @@ func (s *Server) Close() error {
 		dl.SetDeadline(time.Now())
 	}
 
+	// close the server outbound queue and wait for the last
+	// packets to be processed
+	s.outbound.Close()
+	s.outWg.Wait()
+
 	// Close all client connections
 	s.clients.Range(func(key any, value any) bool {
 		if client, ok := value.(*ClientTunnel); ok {
@@ -200,6 +207,12 @@ func (s *Server) Close() error {
 	// Clear the clients map
 	s.clients.Clear()
 
+	// close inbound queues and wait for adapter writers to finish
+	for _, pq := range s.inbound {
+		pq.Close()
+	}
+	s.inWg.Wait()
+
 	if s.listener != nil {
 		s.listener.Close()
 	}
@@ -214,6 +227,8 @@ func (s *Server) Wait() {
 		return
 	}
 	s.wg.Wait()
+	s.outWg.Wait()
+	s.inWg.Wait()
 }
 
 func (s *Server) buildIPPool(adapter common.TunnelAdapter) {

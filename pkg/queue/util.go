@@ -15,6 +15,9 @@
 package queue
 
 import (
+	"math"
+	"math/bits"
+
 	"github.com/riraccuia/pig/pkg/common"
 )
 
@@ -50,4 +53,30 @@ func DrainQueue[T any](q any, fn func(val T)) {
 			fn(pkt)
 		}
 	}
+}
+
+func IsPowerOfTwo(n int) bool {
+	return n > 0 && (n&(n-1)) == 0
+}
+
+func getNearestPowerOfTwo(n int) int {
+	if n < 0 {
+		return 1
+	}
+	v := uint(n)
+	if v <= 1 {
+		return 1
+	}
+	upper := uint(1) << bits.Len(v-1)
+	lower := upper >> 1
+
+	r := lower
+	if (v - lower) >= (upper - v) {
+		r = upper
+	}
+
+	if r > math.MaxInt {
+		return int(lower)
+	}
+	return int(r)
 }

@@ -60,16 +60,21 @@ type StdioAdapter struct {
 	blockSize int
 }
 
-// NewStdioAdapter creates a StdioAdapter from the same AdapterConfig shape used by TUN.
-// cfg.Address must contain an IPv4 CIDR; identity (IP/IPNet) comes from that prefix.
+// NewStdioAdapter creates a StdioAdapter that reads from stdin and writes to stdout.
 func NewStdioAdapter(cfg *AdapterStdIOConfig) (*StdioAdapter, error) {
+	return NewStdioAdapterWithReader(cfg, newStdioReader())
+}
+
+// NewStdioAdapterWithReader creates a StdioAdapter that reads from in instead of stdin.
+// Useful for tests that feed a pipe or file without attaching to the process stdin.
+func NewStdioAdapterWithReader(cfg *AdapterStdIOConfig, in io.ReadCloser) (*StdioAdapter, error) {
 	localIP, ipNet, _ := net.ParseCIDR("100.64.0.1/30")
 	remoteIP := net.ParseIP("100.64.0.2")
 	return &StdioAdapter{
 		localIP:   localIP,
 		remoteIP:  remoteIP,
 		ipNet:     ipNet,
-		in:        newStdioReader(),
+		in:        in,
 		out:       os.Stdout,
 		mtu:       cfg.MTU,
 		blockSize: int(stdioBlockSize),
@@ -187,7 +192,10 @@ func (a *StdioAdapter) SetDeadline(t time.Time) error {
 }
 
 func (a *StdioAdapter) SetReadDeadline(t time.Time) error {
-	return a.in.(*stdioReader).SetReadDeadline(t)
+	if d, ok := a.in.(interface{ SetReadDeadline(time.Time) error }); ok {
+		return d.SetReadDeadline(t)
+	}
+	return nil
 }
 
 func (a *StdioAdapter) SetWriteDeadline(t time.Time) error {

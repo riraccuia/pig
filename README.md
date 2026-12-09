@@ -10,7 +10,7 @@ Each side picks an [adapter](docs/index.md#adapters): a [TUN](docs/adapters/tun.
 Pig can handle multiple connected tunnels at the same time, and/or chain them to create mesh networks.  
 It can also connect to any [WireGuard](docs/transports/wireguard.md) server, inlcuding ones from many known VPN providers.
 
-It is small and runs on Linux, macOS, and Windows.  
+It is small and runs on Linux, macOS, FreeBSD and Windows.\
 The project is in early development, please open an issue if you find any bugs or have any suggestions.
 
 ## Why
@@ -30,14 +30,14 @@ Starting from **v0.2.6** and in line with the December 2026 [NSA advisory](https
 - Generated certificates:
   * Default to ML-DSA-87 on transports that support ML-DSA.
   * Default to RSA 3072 key sizes on transports that do not support ML-DSA.
-- The Key exchange algorithm preference remains driven by the Go defaults (1.27.4 as of Dec 7 2026). A new version will be published as soon as go 1.27.5 is released, which moves P-256 and X25519 as last resort curves.
+- The Key exchange algorithm preference remains driven by the Go defaults. As of go 1.27.5, P-256 and X25519 have been moved to last resort curves.
 
 <details>
 <summary>Default key exchange order (by pig transport)</summary>
 
-| Protocol | Encryption | Key exchange preference (high -> low) | Pig default signature scheme |
+| Protocol | Encryption | Key exchange preference (high -> low) | Pig default cert algo |
 | --- | --- | --- | --- |
-| `quic`, `tls`, `ws`, `tls-in-icmp` | TLS 1.3 | Go 1.27.4 default:<br>1. X25519MLKEM768<br>2. SecP256r1MLKEM768<br>3. SecP384r1MLKEM1024<br>4. MLKEM1024<br>5. X25519<br>6. CurveP256<br>7. CurveP384<br>8. CurveP521 | ML-DSA-87 |
+| `quic`, `tls`, `ws`, `tls-in-icmp` | TLS 1.3 | Go 1.27.5 default:<br>1. X25519MLKEM768<br>2. SecP256r1MLKEM768<br>3. SecP384r1MLKEM1024<br>4. MLKEM1024<br>5. CurveP384<br>6. CurveP521<br>7. X25519<br>8. CurveP256 | ML-DSA-87 |
 | `dtls` | DTLS 1.3 | pion/dtls v4 (client):<br>1. X25519<br>2. X25519MLKEM768<br>3. P-256<br>4. P-384<br><br>server leads with: X25519MLKEM768 | RSA 3072 |
 | `wg` | Noise / WireGuard | wireguard-go:<br>1. X25519 | - |
 
@@ -53,9 +53,18 @@ Pig can be used as:
 - a **transport lab**: pick [QUIC, TLS, WebSocket, WireGuard, DTLS, TLS-in-ICMP](docs/reference/cli/protos.md), or `-P .` to let pig choose.
 - a **local proxy**: point apps at a local [HTTP](docs/adapters/http_proxy.md) or [SOCKS](docs/adapters/socks_proxy.md) proxy so their traffic traverses the tunnel. No TUN, no routing, no admin privilege required.
 
+## Platforms
+
+Pig was compiled and tested on the following platforms:
+
+- Linux: amd64, arm64, armv6 (arm11)
+- macOS: arm64 (Apple Silicon)
+- Windows: amd64
+- FreeBSD: amd64
+
 ## Getting started
 
-- [Installation](docs/installation/installation.md) (Windows, macOS, Linux)
+- [Installation](docs/installation/installation.md) (Windows, macOS, Linux, FreeBSD)
 - [Quick start](docs/getting-started/quick-start.md) (first tunnel)
 - Read the [user guide](docs/index.md), check out the [examples](examples/) and [Docker](docs/deploy/docker.md) files.
 

@@ -22,19 +22,22 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const tunName = "pig"
+const defaultTunName = "pig"
 
 func NewTunAdapter(config *AdapterConfig) (common.TunnelAdapter, error) {
 	//wintun.SetLogger(nil)
 
-	ifName := tunName
+	ifName := defaultTunName
+	if config.Name != "" {
+		ifName = config.Name
+	}
 	maxAttempts := 10
 	for i := range maxAttempts {
 		_, err := net.InterfaceByName(ifName)
 		if err != nil {
 			break
 		}
-		ifName = fmt.Sprintf("%s%d", tunName, i)
+		ifName = fmt.Sprintf("%s%d", ifName, i)
 	}
 
 	nativeTun, err := CreateTUNWithRequestedGUID(ifName, WintunStaticRequestedGUID)

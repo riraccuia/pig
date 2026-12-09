@@ -19,7 +19,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/riraccuia/pig/pkg/common"
 	"github.com/riraccuia/pig/pkg/network"
 	"github.com/riraccuia/pig/pkg/transport"
 )
@@ -37,10 +36,6 @@ func (client *ClientTunnel) handleInbound(ctx context.Context, connOrStream io.R
 	unprocessed := buffer[:0]
 
 	for {
-		if common.IsContextDone(ctx) {
-			return
-		}
-
 		if idleTimeout > 0 {
 			connOrStream.(transport.DeadLiner).SetReadDeadline(time.Now().Add(idleTimeout))
 		}
@@ -107,13 +102,10 @@ func (client *ClientTunnel) handleInbound(ctx context.Context, connOrStream io.R
 
 			pkt.UpdateChecksum()
 
-			inbound <- pkt
-			/*select {
-			case inbound <- pkt:
-			default:
-				client.logger.Errorf("inbound queue is full, dropping packet")
-				client.parent.bufferPool.PutBuffer(buf)
-			}*/
+			if err := inbound.Push(pkt); err != nil {
+				client.logger.Errorf("failed to push packet to inbound queue: %v", err)
+				client.parent.bufferPool.PutBuffer(pkt.Bytes())
+			}
 
 			processed += totalLen
 		}
